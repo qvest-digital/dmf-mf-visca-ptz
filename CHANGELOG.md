@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0-rc.2](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-12-03)
+
+
+### Dependencies
+
+* **image:** upgrade libzstd1 over the python:3.12-slim base ([#7](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/7)) ([2853c15](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/2853c150bd198b3a74c0f08e45a396b232dbc128))
+
+
+### Continuous Integration
+
+* keep an SBOM per image and gate on fixable HIGH/CRITICAL ([#5](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/5)) ([d5322a8](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/d5322a8654ef77ad304f7340cc25e263ef198411))
+* refresh the OS package layers once a day ([#8](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/8)) ([df6a46e](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/df6a46e44b94a04497cb5b80e3ef2d8965d78cba))
+
 ## [1.0.0-rc.1](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.0...v1.0.0-rc.1) (2026-11-11)
 
 
