@@ -1,5 +1,8 @@
 FROM python:3.12-slim
 
+# Changes daily so the package layer below picks up distribution security
+# fixes.
+ARG PKG_REFRESH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
     && rm -rf /var/lib/apt/lists/*
