@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-rc.3](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **image:** upgrade every OS package over the python base ([#11](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/11)) ([f9d6b9d](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/f9d6b9da38a9ec88a1cba45ac76d6725b7eb2f76))
+
+
+### Continuous Integration
+
+* release with the DMF Access app token ([#9](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/9)) ([d4a22cd](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/d4a22cdde476b1003de1f9f2f65aa335f323ab67))
+
 ## [1.0.0-rc.2](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-12-03)
 
 
