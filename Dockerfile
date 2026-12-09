@@ -1,10 +1,11 @@
 FROM python:3.12-slim
 
 # Changes daily so the package layer below picks up distribution security
-# fixes.
+# fixes. The python:3.12-slim base lags the Debian archive, so every package
+# of it is upgraded, not only those a known CVE names.
 ARG PKG_REFRESH
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
