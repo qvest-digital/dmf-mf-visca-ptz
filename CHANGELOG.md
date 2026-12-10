@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-rc.5](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.4...v1.0.0-rc.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **ui:** put the sign-out link in the top right corner of the header ([#18](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/18)) ([6027612](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/6027612a162652f4cd93545329bcf233f1c21f78))
+
 ## [1.0.0-rc.4](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-10)
 
 
