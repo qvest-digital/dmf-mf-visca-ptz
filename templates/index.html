@@ -79,6 +79,16 @@
             border-color: var(--accent-color);
         }
 
+        #conn-ip,
+        #conn-port {
+            text-align: center;
+        }
+
+        #conn-ip.invalid,
+        #conn-port.invalid {
+            border-color: var(--danger-color);
+        }
+
         .conn-group {
             display: none;
             gap: 10px;
@@ -206,16 +216,12 @@
             gap: 8px;
         }
 
-        .joy-btn,
-        .joy-center {
+        .joy-btn {
             border-radius: 12px;
             display: flex;
             align-items: center;
             justify-content: center;
             font-size: 24px;
-        }
-
-        .joy-btn {
             background: #2a2a2a;
             color: #666;
             cursor: pointer;
@@ -234,9 +240,104 @@
             border-color: var(--accent-color);
         }
 
-        .joy-center {
-            color: #555;
+        .joy-grab {
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            color: #888;
+            background: #242424;
+            border: 1px dashed #444;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .joy-grab:hover {
+            color: white;
+            background: #2e2e2e;
+        }
+
+        .joy-grab.grabbing {
+            cursor: grabbing;
+            color: #000;
+            background: var(--accent-color);
+            border-color: var(--accent-color);
+        }
+
+        .joy-grab i {
             pointer-events: none;
+        }
+
+        .grab-rings {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 50;
+            overflow: hidden;
+        }
+
+        .grab-ring {
+            position: absolute;
+            box-sizing: border-box;
+            border: 1px solid rgba(0, 229, 255, 0.14);
+            opacity: 0;
+            transform: translate(-50%, -50%) scale(0.9);
+            transition: opacity 0.18s, transform 0.18s, border-color 0.1s, box-shadow 0.1s;
+        }
+
+        .grab-ring.show {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        .grab-ring.major {
+            border-color: rgba(0, 229, 255, 0.3);
+        }
+
+        .grab-ring.reached {
+            border-color: rgba(0, 229, 255, 0.55);
+        }
+
+        .grab-ring.current {
+            border-width: 2px;
+            border-color: rgba(0, 229, 255, 0.95);
+            box-shadow: 0 0 12px rgba(0, 229, 255, 0.4);
+        }
+
+        .grab-hint {
+            position: absolute;
+            top: 14px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 6px 16px;
+            border-radius: 20px;
+            border: 1px solid rgba(0, 229, 255, 0.5);
+            background: rgba(0, 229, 255, 0.12);
+            color: var(--accent-color);
+            font-size: 0.85rem;
+            white-space: nowrap;
+        }
+
+        .joy-grab.locked {
+            box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.35);
+        }
+
+        .grab-ring span {
+            position: absolute;
+            top: -1.3em;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.7rem;
+            color: rgba(0, 229, 255, 0.7);
+            white-space: nowrap;
+        }
+
+        body.grabbing,
+        body.grabbing * {
+            cursor: grabbing !important;
         }
 
         .optics-grid {
@@ -424,9 +525,10 @@
                     <option value="serial">Serial (RS232)</option>
                 </select>
                 <div id="tcp-fields" class="conn-group active">
-                    <input type="text" id="conn-ip" placeholder="192.168.1.100" value="192.168.1.28"
-                        style="width: 130px;">
-                    <input type="number" id="conn-port" placeholder="Port" value="5678" style="width: 80px;">
+                    <input type="text" id="conn-ip" placeholder="Host or IP" value="192.168.1.28" autocomplete="off"
+                        spellcheck="false" title="A host name or an IPv4 address" oninput="markHost(this)" style="width: 160px;">
+                    <input type="text" inputmode="numeric" maxlength="5" autocomplete="off" id="conn-port" placeholder="Port" value="5678"
+                        oninput="limitPort(this)" style="width: 100px;">
                 </div>
                 <div id="serial-fields" class="conn-group">
                     <input type="text" id="conn-com" placeholder="COM3" value="COM3" style="width: 130px;">
@@ -466,7 +568,7 @@
                     <div class="joy-btn" data-cmd="move_upright"><i class="fas fa-arrow-up"
                             style="transform: rotate(45deg)"></i></div>
                     <div class="joy-btn" data-cmd="move_left"><i class="fas fa-arrow-left"></i></div>
-                    <div class="joy-center"><i class="fas fa-crosshairs"></i></div>
+                    <div class="joy-grab" id="joy-grab" title="Hold and drag to move the camera, or click to lock it. Scroll to zoom"><i class="fas fa-hand"></i></div>
                     <div class="joy-btn" data-cmd="move_right"><i class="fas fa-arrow-right"></i></div>
                     <div class="joy-btn" data-cmd="move_downleft"><i class="fas fa-arrow-down"
                             style="transform: rotate(45deg)"></i></div>
@@ -671,6 +773,28 @@
             document.getElementById('serial-fields').classList.toggle('active', mode === 'serial');
         }
 
+        // A host name or an IPv4 address; the same rule as the server's.
+        const HOST_LABEL = '[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+        const HOST_NAME = new RegExp('^' + HOST_LABEL + '(\\.' + HOST_LABEL + ')*$');
+        function validHost(value) {
+            if (value.length === 0 || value.length > 253 || !HOST_NAME.test(value)) return false;
+            if (/^[0-9.]+$/.test(value)) {
+                const parts = value.split('.');
+                return parts.length === 4 && parts.every((p) => /^(0|[1-9][0-9]{0,2})$/.test(p) && +p <= 255);
+            }
+            return true;
+        }
+        function markHost(el) {
+            el.classList.toggle('invalid', !validHost(el.value.trim()));
+        }
+
+        // A port is a whole number from 1 to 65535: nothing else can be typed.
+        function limitPort(el) {
+            let digits = el.value.replace(/\D/g, '').slice(0, 5);
+            if (+digits > 65535) digits = '65535';
+            if (digits !== el.value) el.value = digits;
+        }
+
         // What the server says about the link, which the button and the
         // fields follow. A camera fixed by the deployment can only be
         // reconnected, never let go of.
@@ -713,6 +837,20 @@
 
         function connectCamera() {
             const mode = document.getElementById('conn-mode').value;
+            const port = +document.getElementById('conn-port').value;
+            if (mode !== 'serial' && !camera.locked) {
+                const problem = !validHost(document.getElementById('conn-ip').value.trim())
+                    ? 'Enter a host name or an IPv4 address, without http:// or a port'
+                    : !(port >= 1 && port <= 65535) ? 'The port has to be a number from 1 to 65535' : '';
+                if (problem) {
+                    const el = document.getElementById('status-msg');
+                    el.innerText = problem;
+                    el.className = 'status-err';
+                    el.hidden = false;
+                    showCamera();  // the button waits for an answer the server will not give
+                    return;
+                }
+            }
             if (camera.locked) {
                 // Bound to one camera: the server reconnects to it, and the
                 // settings saved for this origin stay as they were.
@@ -721,7 +859,7 @@
             }
             let data = { mode: mode };
             if (mode === 'tcp' || mode === 'sony_udp') {
-                data.ip = document.getElementById('conn-ip').value;
+                data.ip = document.getElementById('conn-ip').value.trim();
                 data.port = document.getElementById('conn-port').value;
             } else {
                 data.port = document.getElementById('conn-com').value;
@@ -787,6 +925,7 @@
             // Only errors. The button says connected, connecting and, for a
             // camera that is not fixed, disconnected.
             el.hidden = data.success || (data.msg === 'Disconnected' && !camera.locked);
+            showCamera();  // an answer without camera_config, such as a viewer's, ends the wait
         });
 
         function sendCommand(cmd) { socket.emit('ptz_command', { cmd: cmd }); }
@@ -890,6 +1029,195 @@
             btn.addEventListener('touchstart', start, { passive: false });
             btn.addEventListener('touchend', end, { passive: false });
         });
+
+        // --- GRAB AND DRAG ---
+        // Hold the hand and drag: nothing moves while the pointer is on the
+        // button. Once it is outside, the camera moves towards it, faster the
+        // further the pointer is from the middle of the button, and at the top
+        // speed of the camera far away from it. The speed sliders above do not
+        // apply. Letting go stops the camera. A click without dragging locks the
+        // hand: it keeps following the pointer with the button released, until
+        // the next click anywhere (or Escape). The mouse wheel zooms while the
+        // pointer is over the button or the hand is held or locked.
+        (() => {
+            const grab = document.getElementById('joy-grab');
+            const icon = grab.firstElementChild;
+            const FULL_SPEED_AT = 400;  // pixels from the middle of the button
+            const HAND_TRAVEL = 28;     // pixels the hand follows the pointer
+            const MAX_PAN = 24, MAX_TILT = 20;
+            const STEPS = 24;           // speed steps from the button to full speed
+            let start = null;           // middle and half size of the button
+            let lastMove = "";
+            let layer = null;
+            let rings = [];
+            let hovering = false;
+            const CLICK_TRAVEL = 5;     // pixels a press may move and still be a click
+            let locked = false;
+            let down = null;            // where the press began
+            let travel = 0;
+            let swallowClick = false;
+            let zoomKey = "";
+            let zoomTimer = null;
+            const ZOOM_IDLE_MS = 150;   // a wheel that stands still stops the zoom
+
+            // The wheel gives steps, the camera a speed: each step zooms on for
+            // a moment, faster for a bigger step. Wheel up zooms in.
+            function zoomStep(e) {
+                if (!start && !hovering) return;
+                e.preventDefault();
+                if (!e.deltaY) return;
+                const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+                const speed = Math.min(7, Math.max(1, Math.round(Math.abs(e.deltaY) * unit / 20)));
+                const cmd = e.deltaY < 0 ? 'zoom_tele' : 'zoom_wide';
+                const key = cmd + speed;
+                if (key !== zoomKey) {
+                    socket.emit('ptz_command', { cmd, z_spd: speed });
+                    zoomKey = key;
+                }
+                clearTimeout(zoomTimer);
+                zoomTimer = setTimeout(zoomStop, ZOOM_IDLE_MS);
+            }
+            function zoomStop() {
+                clearTimeout(zoomTimer);
+                if (!zoomKey) return;
+                zoomKey = "";
+                socket.emit('ptz_command', { cmd: 'zoom_stop' });
+            }
+
+            // A ring around the button at every place where the speed steps up,
+            // labelled with the pan speed it starts, every fourth one. Squares,
+            // because pan follows the horizontal distance and tilt the vertical.
+            function showRings() {
+                hideRings();
+                layer = document.createElement('div');
+                layer.className = 'grab-rings';
+                rings = Array.from({ length: STEPS - 1 }, (_, i) => {
+                    const speed = i + 2;
+                    const reach = start.halfWidth + (FULL_SPEED_AT - start.halfWidth) * (i + 1) / STEPS;
+                    const el = document.createElement('div');
+                    el.className = 'grab-ring' + (speed % 4 === 0 ? ' major' : '');
+                    el.style.left = start.x + 'px';
+                    el.style.top = start.y + 'px';
+                    el.style.width = el.style.height = reach * 2 + 'px';
+                    el.style.borderRadius = 12 + (reach - start.halfWidth) * 0.12 + 'px';
+                    if (speed % 4 === 0) el.innerHTML = '<span>' + speed + '</span>';
+                    layer.appendChild(el);
+                    return { el, reach };
+                });
+                document.body.appendChild(layer);
+                requestAnimationFrame(() => rings.forEach((r) => r.el.classList.add('show')));
+            }
+            function hideRings() {
+                if (!layer) return;
+                const old = layer;
+                layer = null;
+                rings = [];
+                old.querySelectorAll('.grab-ring').forEach((el) => el.classList.remove('show'));
+                setTimeout(() => old.remove(), 250);
+            }
+
+            function axis(delta, half, max) {
+                const size = Math.abs(delta);
+                if (size <= half) return [0, 1];
+                const share = Math.min(1, (size - half) / (FULL_SPEED_AT - half));
+                const step = Math.max(1, Math.ceil(share * STEPS));
+                return [Math.sign(delta), Math.max(1, Math.ceil(step * max / STEPS))];
+            }
+            function drag(e) {
+                const dx = e.clientX - start.x, dy = e.clientY - start.y;
+                const [p_dir, p_spd] = axis(dx, start.halfWidth, MAX_PAN);
+                const [t_dir, t_spd] = axis(dy, start.halfHeight, MAX_TILT);
+                const move = { p_dir, t_dir, p_spd, t_spd };
+                const text = JSON.stringify(move);
+                if (text !== lastMove) {
+                    socket.emit('ptz_command', { cmd: 'move_raw', ...move });
+                    lastMove = text;
+                }
+                const far = Math.max(Math.abs(dx), Math.abs(dy));
+                const passed = rings.filter((r) => far >= r.reach).length;
+                rings.forEach((r, i) => {
+                    r.el.classList.toggle('reached', i < passed);
+                    r.el.classList.toggle('current', i === passed - 1);
+                });
+                const length = Math.hypot(dx, dy);
+                const k = length > HAND_TRAVEL ? HAND_TRAVEL / length : 1;
+                icon.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+            }
+            function lock() {
+                locked = true;
+                grab.classList.add('locked');
+                const hint = document.createElement('div');
+                hint.className = 'grab-hint';
+                hint.textContent = 'Click anywhere to let go';
+                layer.appendChild(hint);
+            }
+            function release() {
+                if (!start) return;
+                start = null;
+                locked = false;
+                grab.classList.remove('locked');
+                lastMove = "";
+                icon.style.transform = '';
+                icon.className = 'fas fa-hand';
+                hideRings();
+                zoomStop();
+                grab.classList.remove('grabbing');
+                document.body.classList.remove('grabbing');
+                socket.emit('ptz_command', { cmd: 'stop' });
+            }
+            grab.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0 || locked) return;
+                e.preventDefault();
+                down = { x: e.clientX, y: e.clientY };
+                travel = 0;
+                const box = grab.getBoundingClientRect();
+                start = { x: box.left + box.width / 2, y: box.top + box.height / 2,
+                          halfWidth: box.width / 2, halfHeight: box.height / 2 };
+                grab.setPointerCapture(e.pointerId);
+                grab.classList.add('grabbing');
+                document.body.classList.add('grabbing');
+                icon.className = 'fas fa-hand-back-fist';
+                showRings();
+                drag(e);
+            });
+            grab.addEventListener('pointermove', (e) => {
+                if (!start || locked) return;
+                travel = Math.max(travel, Math.hypot(e.clientX - down.x, e.clientY - down.y));
+                drag(e);
+            });
+            // Locked, the pointer is free: it is followed wherever it goes.
+            window.addEventListener('pointermove', (e) => { if (locked && start) drag(e); });
+            // The next click, anywhere, lets go and does nothing else.
+            window.addEventListener('pointerdown', (e) => {
+                if (!locked) return;
+                e.preventDefault();
+                e.stopPropagation();
+                swallowClick = true;
+                setTimeout(() => { swallowClick = false; }, 500);
+                release();
+            }, true);
+            window.addEventListener('click', (e) => {
+                if (!swallowClick) return;
+                swallowClick = false;
+                e.preventDefault();
+                e.stopPropagation();
+            }, true);
+            window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && locked) release(); });
+            grab.addEventListener('pointerenter', () => { hovering = true; });
+            grab.addEventListener('pointerleave', () => { hovering = false; });
+            window.addEventListener('wheel', zoomStep, { passive: false });
+            grab.addEventListener('pointerup', (e) => {
+                if (!start || locked) return;
+                // A touch has no pointer to move while locked, so it only drags.
+                if (travel < CLICK_TRAVEL && e.pointerType !== 'touch') lock(); else release();
+            });
+            // A locked hand follows the pointer, so once the pointer has left
+            // the page nothing would steer or stop it.
+            document.documentElement.addEventListener('pointerleave', () => { if (locked) release(); });
+            grab.addEventListener('pointercancel', release);
+            grab.addEventListener('lostpointercapture', () => { if (!locked) release(); });
+            window.addEventListener('blur', release);
+        })();
 
         function updateConfig() {
             const pSpeed = document.getElementById('speed-pan').value;

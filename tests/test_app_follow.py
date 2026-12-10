@@ -257,6 +257,21 @@ class Disconnecting(unittest.TestCase):
         self.sio.emit('disconnect_camera')
         self.assertTrue(self.received('camera_config')[-1]['connected'])
 
+    def test_every_open_page_learns_of_a_connection_and_a_disconnect(self):
+        other = app.socketio.test_client(app.app)
+        other.get_received()
+        self.connect()
+        seen = [e['args'][0]['connected'] for e in other.get_received() if e['name'] == 'camera_config']
+        self.assertEqual(seen, [True])
+        self.sio.emit('disconnect_camera')
+        seen = [e['args'][0]['connected'] for e in other.get_received() if e['name'] == 'camera_config']
+        self.assertEqual(seen, [False])
+
+    def test_a_refused_connection_still_answers_with_the_link_state(self):
+        # The button waits for this answer; without it it would stay disabled.
+        self.sio.emit('connect_camera', {'mode': 'tcp', 'ip': 'http://x', 'port': 5678})
+        self.assertFalse(self.received('camera_config')[-1]['connected'])
+
 
 class FixedInversion(unittest.TestCase):
     """VISCA_INVERT_PAN and VISCA_INVERT_TILT: the deployment turns an axis

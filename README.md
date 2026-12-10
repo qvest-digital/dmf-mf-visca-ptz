@@ -115,8 +115,8 @@ without letting it be changed.
   `CORS_ALLOWED_ORIGINS` same origin         Comma-separated origins allowed to open the socket
   `SECRET_KEY`        random per start       Flask session key
   `SETTINGS_FILE`     `settings.json` next to `app.py`   Where the settings are kept, see below
-  `VISCA_INVERT_PAN`  unset                  `true` or `false` fixes invert pan; unset leaves the UI free
-  `VISCA_INVERT_TILT` unset                  `true` or `false` fixes invert tilt; unset leaves the UI free
+  `VISCA_INVERT_PAN`  unset                  `true` or `false` fixes invert pan; unset leaves it to the page, which locks it while connected
+  `VISCA_INVERT_TILT` unset                  `true` or `false` fixes invert tilt; unset leaves it to the page, which locks it while connected
   `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
   `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
 
