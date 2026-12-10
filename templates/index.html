@@ -234,9 +234,40 @@
             border-color: var(--accent-color);
         }
 
-        .joy-center {
-            color: #555;
+        .joy-grab {
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            color: #888;
+            background: #242424;
+            border: 1px dashed #444;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .joy-grab:hover {
+            color: white;
+            background: #2e2e2e;
+        }
+
+        .joy-grab.grabbing {
+            cursor: grabbing;
+            color: #000;
+            background: var(--accent-color);
+            border-color: var(--accent-color);
+        }
+
+        .joy-grab i {
             pointer-events: none;
+        }
+
+        body.grabbing,
+        body.grabbing * {
+            cursor: grabbing !important;
         }
 
         .optics-grid {
@@ -431,7 +462,7 @@
                     <div class="joy-btn" data-cmd="move_upright"><i class="fas fa-arrow-up"
                             style="transform: rotate(45deg)"></i></div>
                     <div class="joy-btn" data-cmd="move_left"><i class="fas fa-arrow-left"></i></div>
-                    <div class="joy-center"><i class="fas fa-crosshairs"></i></div>
+                    <div class="joy-grab" id="joy-grab" title="Hold and drag to move the camera"><i class="fas fa-hand"></i></div>
                     <div class="joy-btn" data-cmd="move_right"><i class="fas fa-arrow-right"></i></div>
                     <div class="joy-btn" data-cmd="move_downleft"><i class="fas fa-arrow-down"
                             style="transform: rotate(45deg)"></i></div>
@@ -735,6 +766,66 @@
             btn.addEventListener('touchstart', start, { passive: false });
             btn.addEventListener('touchend', end, { passive: false });
         });
+
+        // --- GRAB AND DRAG ---
+        // Hold the hand and drag: the camera moves the way the pointer is
+        // pulled, faster the further it is from where it was grabbed, up to
+        // the speeds set above. Letting go stops it.
+        (() => {
+            const grab = document.getElementById('joy-grab');
+            const icon = grab.firstElementChild;
+            const RADIUS = 120;      // pixels of drag for the full speed
+            const DEADZONE = 8;      // pixels that do not move anything
+            const HAND_TRAVEL = 28;  // pixels the hand follows the pointer
+            let start = null;
+            let lastMove = "";
+
+            const top = (id, max) => Math.max(1, Math.ceil(document.getElementById(id).value / 100 * max));
+            function axis(delta, max) {
+                const size = Math.abs(delta);
+                if (size < DEADZONE) return [0, 1];
+                const share = Math.min(1, (size - DEADZONE) / (RADIUS - DEADZONE));
+                return [Math.sign(delta), Math.max(1, Math.ceil(share * max))];
+            }
+            function drag(e) {
+                const dx = e.clientX - start.x, dy = e.clientY - start.y;
+                const [p_dir, p_spd] = axis(dx, top('speed-pan', 24));
+                const [t_dir, t_spd] = axis(dy, top('speed-tilt', 20));
+                const move = { p_dir, t_dir, p_spd, t_spd };
+                const text = JSON.stringify(move);
+                if (text !== lastMove) {
+                    socket.emit('ptz_command', { cmd: 'move_raw', ...move });
+                    lastMove = text;
+                }
+                const length = Math.hypot(dx, dy);
+                const k = length > HAND_TRAVEL ? HAND_TRAVEL / length : 1;
+                icon.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+            }
+            function release() {
+                if (!start) return;
+                start = null;
+                lastMove = "";
+                icon.style.transform = '';
+                icon.className = 'fas fa-hand';
+                grab.classList.remove('grabbing');
+                document.body.classList.remove('grabbing');
+                socket.emit('ptz_command', { cmd: 'stop' });
+            }
+            grab.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                start = { x: e.clientX, y: e.clientY };
+                grab.setPointerCapture(e.pointerId);
+                grab.classList.add('grabbing');
+                document.body.classList.add('grabbing');
+                icon.className = 'fas fa-hand-back-fist';
+            });
+            grab.addEventListener('pointermove', (e) => { if (start) drag(e); });
+            grab.addEventListener('pointerup', release);
+            grab.addEventListener('pointercancel', release);
+            grab.addEventListener('lostpointercapture', release);
+            window.addEventListener('blur', release);
+        })();
 
         function updateConfig() {
             const pSpeed = document.getElementById('speed-pan').value;
