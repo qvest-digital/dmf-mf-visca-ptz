@@ -605,7 +605,7 @@
             <div>
                 <div class="auto-label">Face stream (events of the face detector)</div>
                 <div class="auto-row">
-                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events">
+                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events" oninput="this.dataset.edited = '1'">
                 </div>
                 <div class="auto-row">
                     <input type="password" id="auto-key" placeholder="Key (optional)" autocomplete="off">
@@ -930,7 +930,12 @@
             }
             const url = document.getElementById('auto-url');
             url.disabled = follow.locked || st.on;
-            if (document.activeElement !== url) url.value = follow.url;
+            // An address typed but not connected yet is not overwritten by a
+            // status render; the connected stream's address always shows.
+            if (st.on || !url.dataset.edited) {
+                url.value = follow.url;
+                delete url.dataset.edited;
+            }
             const key = document.getElementById('auto-key');
             key.disabled = follow.locked || st.on;
             key.placeholder = follow.has_key ? 'Key (kept)' : 'Key (optional)';

@@ -202,3 +202,100 @@ class Persistence(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReviewedBehaviour(unittest.TestCase):
+    def setUp(self):
+        self.camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.camera.bind(('127.0.0.1', 0))
+        self.camera.settimeout(0.3)
+        self.env = dict(os.environ)
+        for name in ('VISCA_HOST', 'VISCA_PORT', 'VISCA_PROTOCOL', 'FACE_EVENTS_URL'):
+            os.environ.pop(name, None)
+        os.environ['VISCA_LOCAL_PORT'] = '0'
+        app.ptz = app.ViscaController()
+        app.follower = app.Follower()
+        self.client = app.app.test_client()
+        self.sio = app.socketio.test_client(app.app)
+        self.sio.get_received()
+
+    def tearDown(self):
+        app.follower.disable()
+        self.gone()
+        self.camera.close()
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def gone(self):
+        for link in (app.ptz.sock, app.ptz.ser):
+            if link:
+                link.close()
+        app.ptz.sock = app.ptz.ser = None
+        app.ptz._reset()
+
+    def connect(self):
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1',
+                                         'port': self.camera.getsockname()[1]})
+        self.camera.recv(64)
+
+    def packets(self):
+        out = []
+        try:
+            while True:
+                out.append(self.camera.recv(64)[8:])
+        except socket.timeout:
+            return out
+
+    def follow(self):
+        app.follower.stream_on, app.follower.stream_state, app.follower.enabled = True, 'connected', True
+        self.packets()
+
+    def test_disconnecting_the_stream_ends_following_instead_of_being_refused(self):
+        self.connect()
+        self.follow()
+        app.follower.apply({'stream': False})
+        self.assertFalse(app.follower.enabled)
+        self.assertFalse(app.follower.stream_on)
+        with self.assertRaises(ValueError):
+            app.follower.apply({'stream': False, 'enabled': True})
+
+    def test_stop_ends_following_even_when_the_camera_is_gone(self):
+        self.connect()
+        self.follow()
+        self.gone()
+        self.client.post('/api/command', json={'cmd': 'stop'})
+        self.assertFalse(app.follower.enabled)
+
+    def test_switching_the_camera_stops_the_old_one_and_ends_following(self):
+        self.connect()
+        self.follow()
+        other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        other.bind(('127.0.0.1', 0))
+        self.addCleanup(other.close)
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1', 'port': other.getsockname()[1]})
+        self.assertFalse(app.follower.enabled)
+        sent = self.packets()
+        self.assertIn(bytes.fromhex('8101 0407 00 ff'), sent)
+        self.assertIn(bytes.fromhex('8101 0601 0000 0303 ff'), sent)
+
+    def test_a_saved_ir_choice_is_applied_after_a_tcp_connection_turned_it_off(self):
+        server = socket.socket()
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        self.addCleanup(server.close)
+        app.manual['ir_disable'] = False
+        self.sio.emit('connect_camera', {'mode': 'tcp', 'ip': '127.0.0.1', 'port': server.getsockname()[1]})
+        conn, _ = server.accept()
+        self.addCleanup(conn.close)
+        conn.settimeout(1)
+        data = b''
+        try:
+            while True:
+                chunk = conn.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+        except socket.timeout:
+            pass
+        # Start-up switches IR control off, the saved choice follows it.
+        self.assertTrue(data.endswith(bytes.fromhex('8101 0609 02 ff')), data.hex())

@@ -327,12 +327,18 @@ def configured_target():
 
 
 def connect(target):
-    if target['mode'] == 'sony_udp':
-        local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
-        return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
-    if target['mode'] == 'tcp':
-        return ptz.connect_tcp(target['ip'], target['port'])
-    return ptz.connect_serial(target['port'], int(target['baud']))
+    with lock:
+        if target['mode'] == 'sony_udp':
+            local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
+            return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
+        if target['mode'] == 'tcp':
+            ok, msg = ptz.connect_tcp(target['ip'], target['port'])
+        else:
+            ok, msg = ptz.connect_serial(target['port'], int(target['baud']))
+        if ok:
+            # The start-up sequence of these links turns IR control off.
+            ptz.ir_control(manual['ir_disable'])
+        return ok, msg
 
 
 def ensure_connected(force=False):
@@ -469,7 +475,8 @@ class Follower:
                 if 'key' in data:
                     key = str(data['key'])
             stream = data.get('stream', self.stream_on)
-            enabled = data.get('enabled', self.enabled)
+            # Letting go of the stream ends following with it.
+            enabled = data.get('enabled', self.enabled and stream is not False)
             if not isinstance(stream, bool) or not isinstance(enabled, bool):
                 raise ValueError("stream and enabled must be true or false")
             if stream and not url:
@@ -721,6 +728,7 @@ def api_status():
 @operator
 def api_connect():
     with lock:
+        follower.disable()  # the old link is stopped while it is still driven
         success, msg = ensure_connected(force=True)
         return jsonify(dict(status(), success=success, msg=msg)), (200 if success else 502)
 
@@ -731,12 +739,13 @@ def api_command():
     if not isinstance(data.get('cmd'), str):
         return jsonify({'success': False, 'msg': 'body needs a "cmd" string'}), 400
     with lock:
-        success, msg = ensure_connected()
-        if not success:
-            return jsonify({'success': False, 'msg': msg}), 502
+        # First, so that Stop ends following even when the camera is gone.
         refused = manual_refused(data['cmd'])
         if refused:
             return jsonify({'success': False, 'msg': refused}), 409
+        success, msg = ensure_connected()
+        if not success:
+            return jsonify({'success': False, 'msg': msg}), 502
         try:
             sent = dispatch(data)
         except ValueError as e:
@@ -789,6 +798,9 @@ def handle_connect(data):
     if not socket_operator():
         return
     with lock:
+        # Following ends first: the old camera is stopped while it is still
+        # the one driven, and the new one is not steered by the old picture.
+        follower.disable()
         if configured_target() is not None:
             success, msg = ensure_connected(force=True)
         elif data['mode'] in ('tcp', 'sony_udp'):
@@ -797,7 +809,7 @@ def handle_connect(data):
             persist()
         else:
             connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
-            success, msg = ptz.connect_serial(data['port'], int(data['baud']))
+            success, msg = connect({'mode': 'serial', 'port': data['port'], 'baud': int(data['baud'])})
             persist()
         emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})

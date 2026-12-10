@@ -124,27 +124,36 @@ class Detection:
         self.faces, self.latency_ms, self.received = faces, latency_ms, received
 
 
+def number(value):
+    """value as a float; ValueError for NaN and infinity, which would steer the
+    camera as if they were real positions."""
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{value!r} is not a finite number")
+    return out
+
+
 def parse_detection(data, received):
-    """The faces event of the stream (ADR 0029 of the face detector) as a
-    Detection. Raises ValueError for anything that is not version 1."""
+    """The faces event of the stream as a Detection. Raises ValueError for
+    anything that is not version 1 or holds a number that is not finite."""
     if data.get('version') != 1:
         raise ValueError(f"unsupported stream version {data.get('version')!r}")
-    width, height = float(data['width']), float(data['height'])
+    width, height = number(data['width']), number(data['height'])
     if width <= 0 or height <= 0:
         raise ValueError("picture size is not positive")
     faces = []
     for f in data['faces']:
         box = f['box']
-        w, h = float(box['width']) / width, float(box['height']) / height
+        w, h = number(box['width']) / width, number(box['height']) / height
         if w <= 0 or h <= 0:
             continue
-        x, y = float(box['x']) / width, float(box['y']) / height
+        x, y = number(box['x']) / width, number(box['y']) / height
         marks = f.get('landmarks') or {}
         if 'rightEye' in marks and 'leftEye' in marks:
-            eye_y = (marks['rightEye']['y'] + marks['leftEye']['y']) / 2 / height
+            eye_y = (number(marks['rightEye']['y']) + number(marks['leftEye']['y'])) / 2 / height
         else:
             eye_y = y + EYE_IN_BOX * h
-        faces.append(Face(f.get('id'), float(f['confidence']), x + w / 2, y + h / 2, eye_y, w, h))
+        faces.append(Face(f.get('id'), number(f['confidence']), x + w / 2, y + h / 2, eye_y, w, h))
     return Detection(faces, data.get('latencyMs'), received)
 
 
@@ -263,9 +272,14 @@ class Tracker:
         eye_y = sum(f.eye_y for f in chosen) / len(chosen)
         factor = want_h / (sum(f.h for f in chosen) / len(chosen))
         if len(chosen) > 1:
+            # Tilt puts the average eye line on the shot's eye line, so the
+            # zoom is bounded by the room above and below that line.
+            margin = (1 - FIT) / 2
             width = max(f.right for f in chosen) - min(f.left for f in chosen)
-            height = max(f.bottom for f in chosen) - min(f.top for f in chosen)
-            factor = min(factor, FIT / width, FIT / height)
+            above = eye_y - min(f.top for f in chosen)
+            below = max(f.bottom for f in chosen) - eye_y
+            factor = min(factor, FIT / width, (eye_line - margin) / max(above, 1e-6),
+                         (1 - margin - eye_line) / max(below, 1e-6))
         size = math.log(factor)
         if self.seen is None:
             self.seen = (x, eye_y, size)
@@ -343,15 +357,30 @@ def stream_events(url, key, should_stop, on_detection, on_status, get, sleep=tim
                     raise OSError(f"HTTP {response.status_code}" + (" (key refused)" if response.status_code == 401 else ""))
                 on_status('connected', '')
                 pause = 1.0
-                for event, data in read_events(response.iter_lines(decode_unicode=True)):
-                    if should_stop():
-                        return
+
+                def lines():
+                    # Checked on every line, keepalive comments included, as a
+                    # stream that only sends those never yields an event.
+                    for line in response.iter_lines(decode_unicode=True):
+                        if should_stop():
+                            return
+                        yield line
+
+                unreadable = False
+                for event, data in read_events(lines()):
                     if event != 'faces':
                         continue
                     try:
                         on_detection(parse_detection(json.loads(data), clock()))
                     except (ValueError, KeyError, TypeError) as e:
+                        unreadable = True
                         on_status('error', f"unreadable event: {e}")
+                    else:
+                        if unreadable:
+                            on_status('connected', '')
+                            unreadable = False
+                if should_stop():
+                    return
             detail = 'stream ended'
         except Exception as e:
             detail = str(e) or type(e).__name__
