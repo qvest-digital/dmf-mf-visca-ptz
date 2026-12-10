@@ -7,6 +7,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 import app
+app.store.path = None  # the tests keep no settings file
 import auth as signin
 
 import requests

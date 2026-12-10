@@ -1,5 +1,7 @@
 *
 !app.py
 !auth.py
+!follow.py
+!store.py
 !requirements.txt
 !templates/

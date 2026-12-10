@@ -3,6 +3,7 @@ import socket
 import unittest
 
 import app
+app.store.path = None  # the tests keep no settings file
 
 
 class SonyUdpTarget(unittest.TestCase):
@@ -37,9 +38,29 @@ class SonyUdpTarget(unittest.TestCase):
         r = self.client.post('/api/command', json={'cmd': 'move_left'})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.recv(), b'\x02\x00\x00\x01\x00\x00\x00\x00\x01')
-        # Pan left at the default speeds 0x0C/0x0A, header type 0x0100,
-        # length 9, sequence 1.
-        self.assertEqual(self.recv(), bytes.fromhex('0100 0009 00000001 8101 0601 0c0a 0103 ff'))
+        # Pan left at the default speed of 10 % (3 of 24 and 2 of 20), header
+        # type 0x0100, length 9, sequence 1.
+        self.assertEqual(self.recv(), bytes.fromhex('0100 0009 00000001 8101 0601 0302 0103 ff'))
+
+    def speeds_after(self, percent):
+        sio = app.socketio.test_client(app.app)
+        sio.emit('config_change', {'pan_speed': percent, 'tilt_speed': percent, 'zoom_speed': 4})
+        self.client.post('/api/command', json={'cmd': 'move_left'})
+        packet = None
+        self.camera.settimeout(0.2)
+        try:
+            while True:
+                packet = self.camera.recv(64)
+        except socket.timeout:
+            pass
+        return tuple(packet[12:14])
+
+    def test_speeds_are_a_share_of_the_camera_maximum(self):
+        # The page's sliders are percentages. Pan tops out at 24 and tilt at
+        # 20, and a value in between is neither full speed nor clamped.
+        for percent, speeds in ((1, (1, 1)), (10, (3, 2)), (50, (12, 10)), (100, (24, 20)), (500, (24, 20))):
+            with self.subTest(percent=percent):
+                self.assertEqual(self.speeds_after(percent), speeds)
 
     def test_sequence_numbers_increase(self):
         self.client.post('/api/command', json={'cmd': 'zoom_stop'})
