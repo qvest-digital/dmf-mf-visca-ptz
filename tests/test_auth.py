@@ -100,7 +100,8 @@ class SignIn(unittest.TestCase):
     def test_sign_out_sits_in_the_header_not_among_the_connection_controls(self):
         self.sign_in()
         html = self.client.get('/').get_data(as_text=True)
-        header = html[html.index('<header>'):html.index('</header>')]
+        header = html[html.index('<header'):html.index('</header>')]
+        self.assertIn('has-sign-out', header[:40])
         link = header.index('/auth/logout')
         self.assertIn('class="sign-out"', header[link - 40:link])
         self.assertGreater(link, header.index('</div>', header.index('conn-row')))

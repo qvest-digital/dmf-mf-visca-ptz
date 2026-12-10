@@ -52,6 +52,18 @@
             text-decoration: none;
         }
 
+        /* Too narrow for the title and the link side by side: the link takes
+           a line above the title. */
+        @media (max-width: 480px) {
+            .sign-out {
+                top: 6px;
+            }
+
+            header.has-sign-out .header-content {
+                padding-top: 18px;
+            }
+        }
+
         .sign-out:hover,
         .sign-out:focus-visible {
             color: var(--accent-color);
@@ -528,7 +540,7 @@
 
 <body>
 
-    <header>
+    <header{% if sign_out %} class="has-sign-out"{% endif %}>
         <div class="header-content">
             <div style="font-size: 1.2rem; font-weight: bold; color: white;">
                 <i class="fas fa-satellite-dish"></i> VISCA COMMANDER
