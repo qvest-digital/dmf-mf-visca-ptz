@@ -311,7 +311,28 @@ try:
     ptz.set_speed(manual['pan_speed'], manual['tilt_speed'], manual['zoom_speed'])
 except (TypeError, ValueError) as e:
     print(f"saved speeds not used: {e}")
-ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+
+
+def fixed_inversion():
+    """The directions a deployment turns around through VISCA_INVERT_PAN and
+    VISCA_INVERT_TILT. An axis it names is not the page's to change."""
+    out = {}
+    for name in camera:
+        raw = os.environ.get('VISCA_' + name.upper(), '').strip().lower()
+        if not raw:
+            continue
+        if raw not in ('1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'):
+            raise ValueError(f"VISCA_{name.upper()} must be true or false, not {raw!r}")
+        out[name] = raw in ('1', 'true', 'yes', 'on')
+    return out
+
+
+def apply_inversion():
+    inverted = dict(camera, **fixed_inversion())
+    ptz.invert_pan, ptz.invert_tilt = inverted['invert_pan'], inverted['invert_tilt']
+
+
+apply_inversion()
 
 
 def persist():
@@ -319,7 +340,9 @@ def persist():
 
 
 def saved_settings():
-    return {'manual': manual, 'connection': connection, 'camera': camera}
+    fixed = fixed_inversion()
+    return {'manual': manual, 'connection': connection, 'camera': dict(camera, **fixed),
+            'camera_fixed': sorted(fixed)}
 
 # A deployment binds the controller to one camera through the environment.
 # With VISCA_HOST set the target is fixed: the UI and the API connect to it
@@ -863,10 +886,11 @@ def handle_camera_settings(data):
     if not socket_operator():
         return
     with lock:
+        fixed = fixed_inversion()
         for name in camera:
-            if isinstance(data.get(name), bool):
+            if isinstance(data.get(name), bool) and name not in fixed:
                 camera[name] = data[name]
-        ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+        apply_inversion()
         persist()
     socketio.emit('saved_settings', saved_settings())
 

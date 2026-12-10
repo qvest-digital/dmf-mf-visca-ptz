@@ -258,3 +258,41 @@ class Disconnecting(unittest.TestCase):
         self.sio.get_received()
         self.sio.emit('disconnect_camera')
         self.assertTrue(self.received('camera_config')[-1]['connected'])
+
+
+class FixedInversion(unittest.TestCase):
+    """VISCA_INVERT_PAN and VISCA_INVERT_TILT: the deployment turns an axis
+    around and the page cannot turn it back."""
+
+    def setUp(self):
+        self.env = dict(os.environ)
+        self.camera = dict(app.camera)
+        self.ptz = app.ptz
+        app.ptz = app.ViscaController()
+
+    def tearDown(self):
+        app.ptz = self.ptz
+        app.camera.clear()
+        app.camera.update(self.camera)
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def test_the_environment_wins_over_the_page_and_the_saved_value(self):
+        os.environ['VISCA_INVERT_PAN'] = 'true'
+        app.camera.update(invert_pan=False, invert_tilt=False)
+        app.apply_inversion()
+        self.assertTrue(app.ptz.invert_pan)
+        self.assertFalse(app.ptz.invert_tilt)
+        sio = app.socketio.test_client(app.app)
+        sio.get_received()
+        sio.emit('camera_settings', {'invert_pan': False, 'invert_tilt': True})
+        self.assertTrue(app.ptz.invert_pan)
+        self.assertTrue(app.ptz.invert_tilt)  # not fixed, so the page decides
+        shown = [e['args'][0] for e in sio.get_received() if e['name'] == 'saved_settings'][-1]
+        self.assertEqual(shown['camera'], {'invert_pan': True, 'invert_tilt': True})
+        self.assertEqual(shown['camera_fixed'], ['invert_pan'])
+
+    def test_a_value_that_is_no_flag_is_refused(self):
+        os.environ['VISCA_INVERT_TILT'] = 'sideways'
+        with self.assertRaises(ValueError):
+            app.fixed_inversion()
