@@ -4,6 +4,7 @@ import eventlet
 eventlet.monkey_patch()
 
 import functools
+import math
 import os
 import socket
 import serial
@@ -38,6 +39,16 @@ use(signin.from_env(os.environ))
 _origins = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
 socketio = SocketIO(app, async_mode='eventlet', cors_allowed_origins=_origins or None)
 
+PAN_MAX, TILT_MAX = 24, 20
+
+
+def from_percent(percent, top):
+    """The VISCA speed, 1 to top, for a share of the camera's top speed in
+    percent. Anything above 100 % is 100 %."""
+    percent = max(1, min(100, int(percent)))
+    return max(1, math.ceil(percent * top / 100))
+
+
 class ViscaController:
     def __init__(self):
         self.connection_type = None 
@@ -48,8 +59,9 @@ class ViscaController:
         self.target = None
         self.sent = 0
         self.address = 1 
-        self.pan_speed = 0x0C 
-        self.tilt_speed = 0x0A 
+        # The camera is not meant to move while live: start slow.
+        self.pan_speed = from_percent(10, PAN_MAX)
+        self.tilt_speed = from_percent(10, TILT_MAX)
         self.zoom_speed = 0x04 
         # A camera mounted upside down or mirrored moves against the picture;
         # these turn pan and tilt around for every caller.
@@ -159,9 +171,11 @@ class ViscaController:
             return False, str(e)
 
     # --- CORE COMMANDS ---
-    def set_speed(self, p_speed, t_speed, z_speed):
-        self.pan_speed = max(1, min(24, int(p_speed)))
-        self.tilt_speed = max(1, min(20, int(t_speed)))
+    def set_speed(self, pan_percent, tilt_percent, z_speed):
+        """Pan and tilt as a share of the camera's top speed, in percent;
+        zoom as the VISCA speed 0 to 7."""
+        self.pan_speed = from_percent(pan_percent, PAN_MAX)
+        self.tilt_speed = from_percent(tilt_percent, TILT_MAX)
         self.zoom_speed = max(0, min(7, int(z_speed)))
 
     def _inverted(self, direction):
