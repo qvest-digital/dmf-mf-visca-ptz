@@ -67,6 +67,18 @@ class StreamParsing(unittest.TestCase):
             {'id': 1, 'confidence': 1, 'box': {'x': 0, 'y': 10, 'width': 20, 'height': 20}}]}
         self.assertAlmostEqual(follow.parse_detection(data, 0).faces[0].eye_y, 0.10 + 0.38 * 0.2)
 
+    def test_a_number_that_is_not_finite_is_refused(self):
+        for bad in ('NaN', 'Infinity', '-Infinity'):
+            data = {'version': 1, 'width': 100, 'height': 100, 'faces': [
+                {'id': 1, 'confidence': 1, 'box': {'x': float(bad), 'y': 10, 'width': 20, 'height': 20}}]}
+            with self.assertRaises(ValueError, msg=bad):
+                follow.parse_detection(data, 0)
+        eyes = {'version': 1, 'width': 100, 'height': 100, 'faces': [
+            {'id': 1, 'confidence': 1, 'box': {'x': 1, 'y': 10, 'width': 20, 'height': 20},
+             'landmarks': {'rightEye': {'x': 1, 'y': float('nan')}, 'leftEye': {'x': 1, 'y': 1}}}]}
+        with self.assertRaises(ValueError):
+            follow.parse_detection(eyes, 0)
+
     def test_another_version_is_refused(self):
         with self.assertRaises(ValueError):
             follow.parse_detection({'version': 2, 'width': 1, 'height': 1, 'faces': []}, 0)
@@ -182,6 +194,23 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(drive.pan, 0)
         self.assertEqual(self.run_for([face(1, 0.5, 0.5, 0.3, eye=0.38)], 10, 1.5)[0].zoom, 1)
 
+    def test_all_mode_keeps_faces_in_the_picture_when_the_eye_line_is_not_centred(self):
+        # The average eye line is put on the shot's eye line, so a group that
+        # is spread vertically needs the room above and below that line, not
+        # a share of the picture around its middle.
+        import math
+        self.s.update({'mode': 'all', 'shot': 'medium'})
+        faces = [face(1, 0.3, 0.075 + 0.12 * 0.18, 0.18, eye=0.075), face(2, 0.7, 0.885 + 0.12 * 0.18, 0.18, eye=0.885)]
+        seen(self.t, faces, 0)
+        factor = math.exp(self.t.seen[2])
+        avg_eye = (0.075 + 0.885) / 2
+        eye_line = follow.SHOTS['medium'][2]
+        for f in faces:
+            top = eye_line + factor * (f.top - avg_eye)
+            bottom = eye_line + factor * (f.bottom - avg_eye)
+            self.assertGreaterEqual(top, 0)
+            self.assertLessEqual(bottom, 1)
+
     def test_inverting_is_not_the_trackers_business(self):
         self.assertFalse(hasattr(self.s, 'invert_pan'))
 
@@ -242,6 +271,25 @@ class StreamReading(unittest.TestCase):
         _, got, states, _ = self.read([bad])
         self.assertEqual(len(got), 1)
         self.assertTrue(any(s == 'error' and 'unreadable' in d for s, d in states))
+
+    def test_a_stream_that_only_sends_keepalives_can_still_be_stopped(self):
+        consumed = []
+
+        def keepalives():
+            for _ in range(100):
+                consumed.append(1)
+                yield ': ka'
+
+        follow.stream_events('http://x/events', '', lambda: len(consumed) >= 3, lambda d: None, lambda s, d: None,
+                             lambda url, **kw: FakeResponse(200, keepalives()), sleep=lambda s: None)
+        self.assertLess(len(consumed), 10)
+
+    def test_a_good_event_after_an_unreadable_one_restores_the_connected_state(self):
+        mixed = FakeResponse(200, ['event: faces', 'data: {nope', '', 'event: faces', 'data: ' + self.EVENT, ''])
+        _, _, states, _ = self.read([mixed])
+        errors = [i for i, (s, d) in enumerate(states) if s == 'error' and 'unreadable' in d]
+        self.assertTrue(errors)
+        self.assertEqual(states[errors[0] + 1], ('connected', ''))
 
 
 if __name__ == '__main__':

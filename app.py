@@ -4,6 +4,7 @@ import eventlet
 eventlet.monkey_patch()
 
 import functools
+import math
 import os
 import socket
 import serial
@@ -38,6 +39,16 @@ use(signin.from_env(os.environ))
 _origins = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
 socketio = SocketIO(app, async_mode='eventlet', cors_allowed_origins=_origins or None)
 
+PAN_MAX, TILT_MAX = 24, 20
+
+
+def from_percent(percent, top):
+    """The VISCA speed, 1 to top, for a share of the camera's top speed in
+    percent. Anything above 100 % is 100 %."""
+    percent = max(1, min(100, int(percent)))
+    return max(1, math.ceil(percent * top / 100))
+
+
 class ViscaController:
     def __init__(self):
         self.connection_type = None 
@@ -48,8 +59,9 @@ class ViscaController:
         self.target = None
         self.sent = 0
         self.address = 1 
-        self.pan_speed = 0x0C 
-        self.tilt_speed = 0x0A 
+        # The camera is not meant to move while live: start slow.
+        self.pan_speed = from_percent(10, PAN_MAX)
+        self.tilt_speed = from_percent(10, TILT_MAX)
         self.zoom_speed = 0x04 
         # A camera mounted upside down or mirrored moves against the picture;
         # these turn pan and tilt around for every caller.
@@ -173,9 +185,11 @@ class ViscaController:
             return False, str(e)
 
     # --- CORE COMMANDS ---
-    def set_speed(self, p_speed, t_speed, z_speed):
-        self.pan_speed = max(1, min(24, int(p_speed)))
-        self.tilt_speed = max(1, min(20, int(t_speed)))
+    def set_speed(self, pan_percent, tilt_percent, z_speed):
+        """Pan and tilt as a share of the camera's top speed, in percent;
+        zoom as the VISCA speed 0 to 7."""
+        self.pan_speed = from_percent(pan_percent, PAN_MAX)
+        self.tilt_speed = from_percent(tilt_percent, TILT_MAX)
         self.zoom_speed = max(0, min(7, int(z_speed)))
 
     def _inverted(self, direction):
@@ -364,12 +378,18 @@ def configured_target():
 
 
 def connect(target):
-    if target['mode'] == 'sony_udp':
-        local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
-        return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
-    if target['mode'] == 'tcp':
-        return ptz.connect_tcp(target['ip'], target['port'])
-    return ptz.connect_serial(target['port'], int(target['baud']))
+    with lock:
+        if target['mode'] == 'sony_udp':
+            local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
+            return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
+        if target['mode'] == 'tcp':
+            ok, msg = ptz.connect_tcp(target['ip'], target['port'])
+        else:
+            ok, msg = ptz.connect_serial(target['port'], int(target['baud']))
+        if ok:
+            # The start-up sequence of these links turns IR control off.
+            ptz.ir_control(manual['ir_disable'])
+        return ok, msg
 
 
 def ensure_connected(force=False):
@@ -506,7 +526,8 @@ class Follower:
                 if 'key' in data:
                     key = str(data['key'])
             stream = data.get('stream', self.stream_on)
-            enabled = data.get('enabled', self.enabled)
+            # Letting go of the stream ends following with it.
+            enabled = data.get('enabled', self.enabled and stream is not False)
             if not isinstance(stream, bool) or not isinstance(enabled, bool):
                 raise ValueError("stream and enabled must be true or false")
             if stream and not url:
@@ -758,6 +779,7 @@ def api_status():
 @operator
 def api_connect():
     with lock:
+        follower.disable()  # the old link is stopped while it is still driven
         success, msg = ensure_connected(force=True)
         return jsonify(dict(status(), success=success, msg=msg)), (200 if success else 502)
 
@@ -768,12 +790,13 @@ def api_command():
     if not isinstance(data.get('cmd'), str):
         return jsonify({'success': False, 'msg': 'body needs a "cmd" string'}), 400
     with lock:
-        success, msg = ensure_connected()
-        if not success:
-            return jsonify({'success': False, 'msg': msg}), 502
+        # First, so that Stop ends following even when the camera is gone.
         refused = manual_refused(data['cmd'])
         if refused:
             return jsonify({'success': False, 'msg': refused}), 409
+        success, msg = ensure_connected()
+        if not success:
+            return jsonify({'success': False, 'msg': msg}), 502
         try:
             sent = dispatch(data)
         except ValueError as e:
@@ -826,6 +849,9 @@ def handle_connect(data):
     if not socket_operator():
         return
     with lock:
+        # Following ends first: the old camera is stopped while it is still
+        # the one driven, and the new one is not steered by the old picture.
+        follower.disable()
         if configured_target() is not None:
             success, msg = ensure_connected(force=True)
         elif data['mode'] in ('tcp', 'sony_udp'):
@@ -834,7 +860,7 @@ def handle_connect(data):
             persist()
         else:
             connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
-            success, msg = ptz.connect_serial(data['port'], int(data['baud']))
+            success, msg = connect({'mode': 'serial', 'port': data['port'], 'baud': int(data['baud'])})
             persist()
         emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})
