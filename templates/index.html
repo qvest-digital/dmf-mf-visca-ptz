@@ -383,7 +383,10 @@
         button.primary.danger { background: var(--danger-color); color: #fff; }
         #auto-error { color: var(--danger-color); font-size: 0.85rem; min-height: 1.2em; margin-top: 6px; }
         /* The hint always takes its space, so showing it moves nothing. */
-        #auto-lock { visibility: hidden; margin-top: 15px; padding: 10px 12px; border-radius: 8px; text-align: center; font-size: 0.9rem; color: var(--accent-color); background: rgba(0, 229, 255, 0.1); border: 1px solid var(--accent-color); }
+        .panel.stack { display: flex; flex-direction: column; }
+        #auto-lock { visibility: hidden; flex: 1; min-height: 70px; margin-top: 15px; padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; text-align: center; font-size: 1rem; font-weight: 600; color: #fff; background: rgba(0, 229, 255, 0.28); border: 2px solid var(--accent-color); }
+        #auto-lock i { font-size: 1.6rem; color: var(--accent-color); }
+        #auto-lock span { font-weight: 400; font-size: 0.9rem; }
         .dashboard.auto-on #auto-lock { visibility: visible; }
         .dashboard.auto-on .panel { pointer-events: none; }
         .dashboard.auto-on .panel > :not(#auto-lock) { opacity: 0.45; }
@@ -437,7 +440,7 @@
 
     <div class="dashboard" id="dashboard">
         <!-- Pannello Sinistro: PTZ e Movimento -->
-        <div class="panel">
+        <div class="panel stack">
             <h2>Movement (PT)</h2>
             <div class="slider-group">
                 <div class="slider-header"><span>Pan Speed</span> <span id="lbl-pan">50%</span></div>
@@ -481,7 +484,7 @@
                     <button class="btn-small" onclick="sendCommand('led_off')">OFF</button>
                 </div>
             </div>
-            <div id="auto-lock"><i class="fas fa-robot"></i> Automatic following is on. Manual control is paused; Stop (or button A) ends it.</div>
+            <div id="auto-lock"><i class="fas fa-robot"></i>Automatic following is on.<span>Manual control is paused. Stop (or button A) ends it.</span></div>
         </div>
 
         <!-- Pannello Destro: Ottica, Esposizione e Colore -->
