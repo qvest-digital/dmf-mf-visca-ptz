@@ -3,6 +3,7 @@ import socket
 import unittest
 
 import app
+app.store.path = None  # the tests keep no settings file
 
 
 class SonyUdpTarget(unittest.TestCase):
