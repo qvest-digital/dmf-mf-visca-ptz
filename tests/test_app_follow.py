@@ -200,8 +200,115 @@ class Persistence(unittest.TestCase):
         self.assertEqual(app.store.load(), {})
 
 
-if __name__ == '__main__':
-    unittest.main()
+
+
+class Disconnecting(unittest.TestCase):
+    """The page's Disconnect button: the camera is stopped, then let go."""
+
+    def setUp(self):
+        self.camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.camera.bind(('127.0.0.1', 0))
+        self.camera.settimeout(0.3)
+        self.env = dict(os.environ)
+        for name in ('VISCA_HOST', 'VISCA_PORT', 'VISCA_PROTOCOL', 'FACE_EVENTS_URL'):
+            os.environ.pop(name, None)
+        os.environ['VISCA_LOCAL_PORT'] = '0'
+        app.ptz = app.ViscaController()
+        app.follower = app.Follower()
+        self.sio = app.socketio.test_client(app.app)
+        self.sio.get_received()
+
+    def tearDown(self):
+        app.ptz.disconnect()
+        self.camera.close()
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def received(self, name):
+        return [e['args'][0] for e in self.sio.get_received() if e['name'] == name]
+
+    def connect(self):
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1',
+                                         'port': self.camera.getsockname()[1]})
+        self.assertTrue(self.received('camera_config')[-1]['connected'])
+        self.camera.recv(64)  # the sequence reset
+
+    def test_the_camera_is_stopped_and_the_link_is_closed(self):
+        self.connect()
+        self.sio.emit('disconnect_camera')
+        config = self.received('camera_config')[-1]
+        self.assertFalse(config['connected'])
+        self.assertIsNone(app.ptz.sock)
+        sent = [self.camera.recv(64)[8:] for _ in range(2)]
+        self.assertEqual(sent, [bytes.fromhex('8101 0601 0000 0303 ff'), bytes.fromhex('8101 0407 00 ff')])
+        r = app.app.test_client().post('/api/command', json={'cmd': 'move_left'})
+        self.assertEqual(r.status_code, 502)
+
+    def test_following_ends_with_the_connection(self):
+        self.connect()
+        app.follower.enabled = True
+        self.sio.emit('disconnect_camera')
+        self.assertFalse(app.follower.enabled)
+
+    def test_a_camera_fixed_by_the_deployment_stays_connected(self):
+        os.environ.update({'VISCA_HOST': '127.0.0.1', 'VISCA_PORT': str(self.camera.getsockname()[1])})
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1', 'port': 1})
+        self.sio.get_received()
+        self.sio.emit('disconnect_camera')
+        self.assertTrue(self.received('camera_config')[-1]['connected'])
+
+    def test_every_open_page_learns_of_a_connection_and_a_disconnect(self):
+        other = app.socketio.test_client(app.app)
+        other.get_received()
+        self.connect()
+        seen = [e['args'][0]['connected'] for e in other.get_received() if e['name'] == 'camera_config']
+        self.assertEqual(seen, [True])
+        self.sio.emit('disconnect_camera')
+        seen = [e['args'][0]['connected'] for e in other.get_received() if e['name'] == 'camera_config']
+        self.assertEqual(seen, [False])
+
+    def test_a_refused_connection_still_answers_with_the_link_state(self):
+        # The button waits for this answer; without it it would stay disabled.
+        self.sio.emit('connect_camera', {'mode': 'tcp', 'ip': 'http://x', 'port': 5678})
+        self.assertFalse(self.received('camera_config')[-1]['connected'])
+
+
+class FixedInversion(unittest.TestCase):
+    """VISCA_INVERT_PAN and VISCA_INVERT_TILT: the deployment turns an axis
+    around and the page cannot turn it back."""
+
+    def setUp(self):
+        self.env = dict(os.environ)
+        self.camera = dict(app.camera)
+        self.ptz = app.ptz
+        app.ptz = app.ViscaController()
+
+    def tearDown(self):
+        app.ptz = self.ptz
+        app.camera.clear()
+        app.camera.update(self.camera)
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def test_the_environment_wins_over_the_page_and_the_saved_value(self):
+        os.environ['VISCA_INVERT_PAN'] = 'true'
+        app.camera.update(invert_pan=False, invert_tilt=False)
+        app.apply_inversion()
+        self.assertTrue(app.ptz.invert_pan)
+        self.assertFalse(app.ptz.invert_tilt)
+        sio = app.socketio.test_client(app.app)
+        sio.get_received()
+        sio.emit('camera_settings', {'invert_pan': False, 'invert_tilt': True})
+        self.assertTrue(app.ptz.invert_pan)
+        self.assertTrue(app.ptz.invert_tilt)  # not fixed, so the page decides
+        shown = [e['args'][0] for e in sio.get_received() if e['name'] == 'saved_settings'][-1]
+        self.assertEqual(shown['camera'], {'invert_pan': True, 'invert_tilt': True})
+        self.assertEqual(shown['camera_fixed'], ['invert_pan'])
+
+    def test_a_value_that_is_no_flag_is_refused(self):
+        os.environ['VISCA_INVERT_TILT'] = 'sideways'
+        with self.assertRaises(ValueError):
+            app.fixed_inversion()
 
 
 class ReviewedBehaviour(unittest.TestCase):
@@ -299,3 +406,7 @@ class ReviewedBehaviour(unittest.TestCase):
             pass
         # Start-up switches IR control off, the saved choice follows it.
         self.assertTrue(data.endswith(bytes.fromhex('8101 0609 02 ff')), data.hex())
+
+
+if __name__ == '__main__':
+    unittest.main()

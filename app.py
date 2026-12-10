@@ -122,6 +122,17 @@ class ViscaController:
         self.connection_type = None
         self.target = None
 
+    def disconnect(self):
+        """Stops the camera, then lets go of the link."""
+        if self.connection_type is not None:
+            self.move('stop')
+            self.zoom('stop')
+        for link in (self.ser, self.sock):
+            if link:
+                link.close()
+        self.ser = self.sock = None
+        self._reset()
+
     def connect_serial(self, port, baudrate=9600):
         self._reset()
         try:
@@ -313,7 +324,28 @@ try:
     ptz.set_speed(manual['pan_speed'], manual['tilt_speed'], manual['zoom_speed'])
 except (TypeError, ValueError) as e:
     print(f"saved speeds not used: {e}")
-ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+
+
+def fixed_inversion():
+    """The directions a deployment turns around through VISCA_INVERT_PAN and
+    VISCA_INVERT_TILT. An axis it names is not the page's to change."""
+    out = {}
+    for name in camera:
+        raw = os.environ.get('VISCA_' + name.upper(), '').strip().lower()
+        if not raw:
+            continue
+        if raw not in ('1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'):
+            raise ValueError(f"VISCA_{name.upper()} must be true or false, not {raw!r}")
+        out[name] = raw in ('1', 'true', 'yes', 'on')
+    return out
+
+
+def apply_inversion():
+    inverted = dict(camera, **fixed_inversion())
+    ptz.invert_pan, ptz.invert_tilt = inverted['invert_pan'], inverted['invert_tilt']
+
+
+apply_inversion()
 
 
 def persist():
@@ -321,7 +353,9 @@ def persist():
 
 
 def saved_settings():
-    return {'manual': manual, 'connection': connection, 'camera': camera}
+    fixed = fixed_inversion()
+    return {'manual': manual, 'connection': connection, 'camera': dict(camera, **fixed),
+            'camera_fixed': sorted(fixed)}
 
 # A deployment binds the controller to one camera through the environment.
 # With VISCA_HOST set the target is fixed: the UI and the API connect to it
@@ -864,7 +898,23 @@ def handle_connect(data):
             connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
             success, msg = connect({'mode': 'serial', 'port': data['port'], 'baud': int(data['baud'])})
             persist()
-        emit('camera_config', status())
+        # Every open page shows the link, not only the one that asked.
+        socketio.emit('camera_config', status())
+    emit('connection_status', {'success': success, 'msg': msg})
+
+@socketio.on('disconnect_camera')
+def handle_disconnect_camera():
+    if not socket_operator():
+        return
+    with lock:
+        if configured_target() is not None:
+            # ensure_connected() would reopen it with the next command.
+            success, msg = False, "this camera is fixed by the deployment"
+        else:
+            follower.disable()
+            ptz.disconnect()
+            success, msg = True, "Disconnected"
+        socketio.emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})
 
 @socketio.on('ptz_command')
@@ -899,10 +949,11 @@ def handle_camera_settings(data):
     if not socket_operator():
         return
     with lock:
+        fixed = fixed_inversion()
         for name in camera:
-            if isinstance(data.get(name), bool):
+            if isinstance(data.get(name), bool) and name not in fixed:
                 camera[name] = data[name]
-        ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+        apply_inversion()
         persist()
     socketio.emit('saved_settings', saved_settings())
 
