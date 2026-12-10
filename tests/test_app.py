@@ -3,6 +3,7 @@ import socket
 import unittest
 
 import app
+app.store.path = None  # the tests keep no settings file
 
 
 class SonyUdpTarget(unittest.TestCase):
@@ -37,9 +38,29 @@ class SonyUdpTarget(unittest.TestCase):
         r = self.client.post('/api/command', json={'cmd': 'move_left'})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.recv(), b'\x02\x00\x00\x01\x00\x00\x00\x00\x01')
-        # Pan left at the default speeds 0x0C/0x0A, header type 0x0100,
-        # length 9, sequence 1.
-        self.assertEqual(self.recv(), bytes.fromhex('0100 0009 00000001 8101 0601 0c0a 0103 ff'))
+        # Pan left at the default speed of 10 % (3 of 24 and 2 of 20), header
+        # type 0x0100, length 9, sequence 1.
+        self.assertEqual(self.recv(), bytes.fromhex('0100 0009 00000001 8101 0601 0302 0103 ff'))
+
+    def speeds_after(self, percent):
+        sio = app.socketio.test_client(app.app)
+        sio.emit('config_change', {'pan_speed': percent, 'tilt_speed': percent, 'zoom_speed': 4})
+        self.client.post('/api/command', json={'cmd': 'move_left'})
+        packet = None
+        self.camera.settimeout(0.2)
+        try:
+            while True:
+                packet = self.camera.recv(64)
+        except socket.timeout:
+            pass
+        return tuple(packet[12:14])
+
+    def test_speeds_are_a_share_of_the_camera_maximum(self):
+        # The page's sliders are percentages. Pan tops out at 24 and tilt at
+        # 20, and a value in between is neither full speed nor clamped.
+        for percent, speeds in ((1, (1, 1)), (10, (3, 2)), (50, (12, 10)), (100, (24, 20)), (500, (24, 20))):
+            with self.subTest(percent=percent):
+                self.assertEqual(self.speeds_after(percent), speeds)
 
     def test_sequence_numbers_increase(self):
         self.client.post('/api/command', json={'cmd': 'zoom_stop'})
@@ -169,7 +190,7 @@ class Unbound(unittest.TestCase):
         os.environ.update(self.env)
 
     def test_only_a_host_name_or_an_ipv4_address_is_a_host(self):
-        for good in ('127.0.0.1', '192.168.1.28', 'localhost', 'camera-1.studio.local', 'a', '0.0.0.0'):
+        for good in ('127.0.0.1', '192.168.1.28', 'localhost', 'camera-1.studio.local', 'cam_1.studio.local', 'a', '0.0.0.0'):
             self.assertTrue(app.valid_host(good), good)
         for bad in ('', ' ', 'http://127.0.0.1', '127.0.0.1:5678', '999.1.1.1', '1.2.3', '1.2.3.4.5', '01.2.3.4',
                     'a b', '-x.local', 'x-.local', 'a..b', 'cam/1', 'x' * 64 + '.local', 'a.' * 130 + 'a', None, 7):
@@ -184,6 +205,20 @@ class Unbound(unittest.TestCase):
             self.assertFalse(status['success'], host)
             self.assertIn('host name or an IPv4', status['msg'])
             self.assertIsNone(app.ptz.connection_type)
+
+    def test_a_refused_target_is_not_saved(self):
+        before = dict(app.connection)
+        sio = app.socketio.test_client(app.app)
+        for data in ({'mode': 'tcp', 'ip': 'http://1.2.3.4', 'port': 5678},
+                     {'mode': 'tcp', 'ip': '1.2.3.4', 'port': 0},
+                     {'mode': 'sony_udp', 'port': 5678},
+                     {'mode': 'serial', 'port': 'COM3', 'baud': 'fast'},
+                     {'mode': 'serial', 'baud': '9600'}):
+            sio.get_received()
+            sio.emit('connect_camera', data)
+            status = [e['args'][0] for e in sio.get_received() if e['name'] == 'connection_status'][-1]
+            self.assertFalse(status['success'], data)
+            self.assertEqual(app.connection, before, data)
 
     def test_a_port_out_of_range_is_refused_without_connecting(self):
         sio = app.socketio.test_client(app.app)

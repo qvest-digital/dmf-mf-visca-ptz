@@ -5,16 +5,21 @@ eventlet.monkey_patch()
 
 import functools
 import ipaddress
+import math
 import os
 import re
 import socket
 import serial
 import threading
 import time
+from urllib.parse import urlparse
+import requests
 from flask import Flask, abort, jsonify, redirect, render_template, request
 from flask_socketio import ConnectionRefusedError, SocketIO, disconnect, emit
 
 import auth as signin
+import follow
+from store import Store
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
@@ -36,6 +41,16 @@ use(signin.from_env(os.environ))
 _origins = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
 socketio = SocketIO(app, async_mode='eventlet', cors_allowed_origins=_origins or None)
 
+PAN_MAX, TILT_MAX = 24, 20
+
+
+def from_percent(percent, top):
+    """The VISCA speed, 1 to top, for a share of the camera's top speed in
+    percent. Anything above 100 % is 100 %."""
+    percent = max(1, min(100, int(percent)))
+    return max(1, math.ceil(percent * top / 100))
+
+
 class ViscaController:
     def __init__(self):
         self.connection_type = None 
@@ -46,9 +61,14 @@ class ViscaController:
         self.target = None
         self.sent = 0
         self.address = 1 
-        self.pan_speed = 0x0C 
-        self.tilt_speed = 0x0A 
+        # The camera is not meant to move while live: start slow.
+        self.pan_speed = from_percent(10, PAN_MAX)
+        self.tilt_speed = from_percent(10, TILT_MAX)
         self.zoom_speed = 0x04 
+        # A camera mounted upside down or mirrored moves against the picture;
+        # these turn pan and tilt around for every caller.
+        self.invert_pan = False
+        self.invert_tilt = False
 
     def _to_nibbles(self, val):
         # Converte un intero in 4 nibbles VISCA (es. 50 -> 0x32 -> 00 00 03 02)
@@ -153,12 +173,22 @@ class ViscaController:
             return False, str(e)
 
     # --- CORE COMMANDS ---
-    def set_speed(self, p_speed, t_speed, z_speed):
-        self.pan_speed = max(1, min(24, int(p_speed)))
-        self.tilt_speed = max(1, min(20, int(t_speed)))
+    def set_speed(self, pan_percent, tilt_percent, z_speed):
+        """Pan and tilt as a share of the camera's top speed, in percent;
+        zoom as the VISCA speed 0 to 7."""
+        self.pan_speed = from_percent(pan_percent, PAN_MAX)
+        self.tilt_speed = from_percent(tilt_percent, TILT_MAX)
         self.zoom_speed = max(0, min(7, int(z_speed)))
 
+    def _inverted(self, direction):
+        if self.invert_pan:
+            direction = direction.replace('left', '\0').replace('right', 'left').replace('\0', 'right')
+        if self.invert_tilt:
+            direction = direction.replace('up', '\0').replace('down', 'up').replace('\0', 'down')
+        return direction
+
     def move(self, direction, p_override=None, t_override=None):
+        direction = self._inverted(direction)
         p = int(p_override) if p_override is not None else self.pan_speed
         t = int(t_override) if t_override is not None else self.tilt_speed
         p = max(1, min(24, p))
@@ -175,6 +205,8 @@ class ViscaController:
         elif direction == 'downright':self.send_visca(b'\x01\x06\x01' + bytes([p, t]) + b'\x02\x02')
 
     def move_raw(self, pan_dir, tilt_dir, p_override=None, t_override=None):
+        if self.invert_pan: pan_dir = -pan_dir
+        if self.invert_tilt: tilt_dir = -tilt_dir
         p = int(p_override) if p_override is not None else self.pan_speed
         t = int(t_override) if t_override is not None else self.tilt_speed
         p = max(1, min(24, p))
@@ -264,6 +296,33 @@ ptz = ViscaController()
 # Sony packet takes the next sequence number, so callers hold this throughout.
 lock = threading.RLock()
 
+# Everything an operator sets on the page is kept here, on the server, so a
+# restart or another browser finds it as it was left. Whether the camera is
+# following faces is deliberately not kept: it starts off every time.
+store = Store(os.environ.get('SETTINGS_FILE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.json'))
+saved = store.load()
+# The page's raw values for the manual controls, the connection it last used
+# and the camera's own quirks.
+manual = {'pan_speed': 50, 'tilt_speed': 50, 'zoom_speed': 4, 'ir_disable': False}
+manual.update({k: v for k, v in (saved.get('manual') or {}).items() if k in manual})
+connection = {'mode': 'tcp', 'ip': '192.168.1.28', 'port': '5678', 'com': 'COM3', 'baud': '9600'}
+connection.update({k: str(v) for k, v in (saved.get('connection') or {}).items() if k in connection})
+camera = {'invert_pan': False, 'invert_tilt': False}
+camera.update({k: v for k, v in (saved.get('camera') or {}).items() if k in camera and isinstance(v, bool)})
+try:
+    ptz.set_speed(manual['pan_speed'], manual['tilt_speed'], manual['zoom_speed'])
+except (TypeError, ValueError) as e:
+    print(f"saved speeds not used: {e}")
+ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+
+
+def persist():
+    store.save({'manual': manual, 'connection': connection, 'camera': camera, 'follow': follower.saved()})
+
+
+def saved_settings():
+    return {'manual': manual, 'connection': connection, 'camera': camera}
+
 # A deployment binds the controller to one camera through the environment.
 # With VISCA_HOST set the target is fixed: the UI and the API connect to it
 # and cannot point the controller anywhere else.
@@ -284,12 +343,18 @@ def configured_target():
 
 
 def connect(target):
-    if target['mode'] == 'sony_udp':
-        local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
-        return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
-    if target['mode'] == 'tcp':
-        return ptz.connect_tcp(target['ip'], target['port'])
-    return ptz.connect_serial(target['port'], int(target['baud']))
+    with lock:
+        if target['mode'] == 'sony_udp':
+            local_port = int(os.environ.get('VISCA_LOCAL_PORT') or 52381)
+            return ptz.connect_sony_udp(target['ip'], target['port'], local_port)
+        if target['mode'] == 'tcp':
+            ok, msg = ptz.connect_tcp(target['ip'], target['port'])
+        else:
+            ok, msg = ptz.connect_serial(target['port'], int(target['baud']))
+        if ok:
+            # The start-up sequence of these links turns IR control off.
+            ptz.ir_control(manual['ir_disable'])
+        return ok, msg
 
 
 def ensure_connected(force=False):
@@ -367,6 +432,219 @@ def dispatch(data):
     except (TypeError, ValueError) as e:
         raise ValueError(f"{cmd}: {e}")
     return ptz.sent - before
+
+
+class Follower:
+    """Keeps the camera on the faces of a face-detect stream. The stream is
+    read by one background task, the camera driven by a loop ten times a
+    second; both only ever hold the lock briefly."""
+
+    REFRESH = 1.0  # seconds after which an unchanged drive is sent again
+
+    def __init__(self):
+        self.settings = follow.Settings()
+        self.tracker = follow.Tracker(self.settings)
+        # With FACE_EVENTS_URL set the stream is fixed, as VISCA_HOST fixes the camera.
+        self.url = os.environ.get('FACE_EVENTS_URL', '').strip()
+        self.key = os.environ.get('FACE_EVENTS_KEY', '')
+        self.locked = bool(self.url)
+        self.stream_on = False
+        self.stream_state = 'off'
+        self.stream_detail = ''
+        self.generation = 0
+        self.enabled = False
+        self.state = 'off'
+        self.wait = None
+        self.error = None
+        self.drive = follow.Drive()
+        self.last_pt = self.last_zoom = None
+        self.sent_at = 0.0
+        self.loop_running = False
+
+    def load(self, data):
+        keep = set(follow.Settings.FIELDS) | {'mode', 'shot'}
+        try:
+            self.settings.update({k: v for k, v in data.items() if k in keep})
+        except ValueError as e:
+            print(f"saved follow settings not used: {e}")
+        if not self.locked:
+            self.url, self.key = str(data.get('url') or ''), str(data.get('key') or '')
+
+    def saved(self):
+        out = self.settings.as_dict()
+        if not self.locked:
+            out.update(url=self.url, key=self.key)
+        return out
+
+    def apply(self, data):
+        """Takes any of the settings, url, key, stream (connect or not) and
+        enabled (follow or not). Raises ValueError, changing nothing, for a
+        value that is not allowed."""
+        with lock:
+            url, key = self.url, self.key
+            if not self.locked:
+                if 'url' in data:
+                    url = str(data['url']).strip()
+                    parts = urlparse(url)
+                    if url and (parts.scheme not in ('http', 'https') or not parts.netloc):
+                        raise ValueError("url must be an http or https address")
+                if 'key' in data:
+                    key = str(data['key'])
+            stream = data.get('stream', self.stream_on)
+            # Letting go of the stream ends following with it.
+            enabled = data.get('enabled', self.enabled and stream is not False)
+            if not isinstance(stream, bool) or not isinstance(enabled, bool):
+                raise ValueError("stream and enabled must be true or false")
+            if stream and not url:
+                raise ValueError("enter the address of the event stream")
+            if enabled and not stream:
+                raise ValueError("connect to the stream before following")
+            if enabled and not self.enabled and not ensure_connected()[0]:
+                raise ValueError("connect the camera before following")
+            self.settings.update(data)
+            moved = (url, key) != (self.url, self.key)
+            self.url, self.key = url, key
+            if stream and (not self.stream_on or moved):
+                self._start_stream()
+            elif not stream and self.stream_on:
+                self._stop_stream()
+            if enabled and not self.enabled:
+                self.enabled, self.error = True, None
+                self.tracker.reset()
+                self.last_pt = self.last_zoom = None
+                self.ensure_loop()
+            elif not enabled:
+                self.disable()
+            persist()
+
+    def _start_stream(self):
+        self.generation += 1
+        self.stream_on = True
+        self.stream_state, self.stream_detail = 'connecting', ''
+        self.tracker.reset()
+        socketio.start_background_task(self._read, self.generation, self.url, self.key)
+        self.ensure_loop()
+
+    def _stop_stream(self):
+        self.generation += 1
+        self.stream_on = False
+        self.stream_state, self.stream_detail = 'off', ''
+        self.tracker.reset()
+        self.disable()
+
+    def _read(self, generation, url, key):
+        def stale():
+            return generation != self.generation
+
+        def status(state, detail):
+            if not stale():
+                self.stream_state, self.stream_detail = state, detail
+
+        def detection(d):
+            if not stale():
+                self.tracker.observe(d)
+
+        follow.stream_events(url, key, stale, detection, status, requests.get)
+
+    def disable(self, reason=None):
+        """Stops following and the camera with it."""
+        with lock:
+            was = self.enabled
+            self.enabled = False
+            self.state, self.wait, self.drive = 'off', None, follow.Drive()
+            if reason:
+                self.error = reason
+            if was or reason:
+                self.halt()
+
+    def halt(self):
+        with lock:
+            for _ in range(2):
+                ptz.move('stop')
+                ptz.zoom('stop')
+            self.last_pt = self.last_zoom = None
+
+    def tick(self, now):
+        if not self.enabled:
+            return
+        if self.stream_state != 'connected':
+            drive, state, wait = follow.Drive(), 'no_stream', None
+        else:
+            drive, state, wait = self.tracker.step(now)
+        self.drive, self.state, self.wait = drive, state, wait
+        try:
+            self._send(drive, now)
+        except OSError as e:
+            self.disable(str(e))
+
+    def _send(self, drive, now):
+        pt = (drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
+        zoom = (drive.zoom, drive.zoom_speed)
+        due = now - self.sent_at >= self.REFRESH
+        with lock:
+            if not self.enabled:
+                return  # switched off since the drive was computed
+            if not ensure_connected()[0]:
+                raise OSError("camera not connected")
+            before, sent = ptz.sent, False
+            if pt != self.last_pt or due:
+                ptz.move_raw(*pt[:2], pt[2], pt[3])
+                self.last_pt, sent = pt, True
+            if zoom != self.last_zoom or due:
+                ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[drive.zoom], drive.zoom_speed)
+                self.last_zoom, sent = zoom, True
+            if sent:
+                self.sent_at = now
+                if ptz.sent == before:
+                    raise OSError("nothing could be sent to the camera")
+
+    def ensure_loop(self):
+        if not self.loop_running:
+            self.loop_running = True
+            socketio.start_background_task(self._loop)
+
+    def _loop(self):
+        count = 0
+        while True:
+            socketio.sleep(0.1)
+            try:
+                self.tick(time.monotonic())
+                count += 1
+                if count % 2 == 0 and (self.stream_on or self.enabled):
+                    socketio.emit('follow_state', self.snapshot())
+            except Exception as e:
+                print(f"follow loop: {e}")
+
+    def snapshot(self):
+        d = self.drive
+        return {
+            'settings': self.settings.as_dict(),
+            'shots': {k: v[0] for k, v in follow.SHOTS.items()},
+            'modes': follow.MODES,
+            'url': self.url, 'has_key': bool(self.key), 'locked': self.locked,
+            'stream': {'on': self.stream_on, 'state': self.stream_state, 'detail': self.stream_detail},
+            'enabled': self.enabled, 'state': self.state, 'wait': self.wait, 'error': self.error,
+            'drive': {'pan': d.pan, 'tilt': d.tilt, 'zoom': d.zoom,
+                      'pan_speed': d.pan_speed, 'tilt_speed': d.tilt_speed, 'zoom_speed': d.zoom_speed},
+            'view': self.tracker.view(),
+        }
+
+
+follower = Follower()
+follower.load(saved.get('follow') or {})
+
+
+def manual_refused(cmd):
+    """While the camera follows faces, a manual move would fight it. Stop is
+    the exception and ends following."""
+    if not follower.enabled:
+        return None
+    if cmd in ('stop', 'move_stop'):
+        follower.disable('stopped by hand')
+        return None
+    if cmd == 'move_raw' or cmd.startswith('move_') or cmd in ('zoom_tele', 'zoom_wide'):
+        return "automatic following is on: stop it first"
+    return None
 
 
 def deny(code, msg):
@@ -466,6 +744,7 @@ def api_status():
 @operator
 def api_connect():
     with lock:
+        follower.disable()  # the old link is stopped while it is still driven
         success, msg = ensure_connected(force=True)
         return jsonify(dict(status(), success=success, msg=msg)), (200 if success else 502)
 
@@ -476,6 +755,10 @@ def api_command():
     if not isinstance(data.get('cmd'), str):
         return jsonify({'success': False, 'msg': 'body needs a "cmd" string'}), 400
     with lock:
+        # First, so that Stop ends following even when the camera is gone.
+        refused = manual_refused(data['cmd'])
+        if refused:
+            return jsonify({'success': False, 'msg': refused}), 409
         success, msg = ensure_connected()
         if not success:
             return jsonify({'success': False, 'msg': msg}), 502
@@ -486,6 +769,25 @@ def api_command():
     if not sent:
         return jsonify({'success': False, 'msg': 'nothing was sent to the camera'}), 502
     return jsonify({'success': True})
+
+@app.route('/api/follow')
+@viewer
+def api_follow():
+    return jsonify(follower.snapshot())
+
+@app.route('/api/follow', methods=['POST'])
+@operator
+def api_follow_set():
+    try:
+        follower.apply(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify(dict(follower.snapshot(), success=False, msg=str(e))), 400
+    socketio.emit('follow_state', follower.snapshot())
+    return jsonify(dict(follower.snapshot(), success=True))
+
+def send_page_state():
+    emit('saved_settings', saved_settings())
+    emit('follow_state', follower.snapshot())
 
 @socketio.on('connect')
 def handle_socket_connect():
@@ -498,14 +800,17 @@ def handle_socket_connect():
             with lock:
                 emit('camera_config', status())
             emit('connection_status', {'success': False, 'msg': read_only()})
+            send_page_state()
             return
     # Every page load connects the socket, and with it the camera.
     with lock:
         success, msg = ensure_connected()
         emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})
+    send_page_state()
 
-HOST_LABEL = r'[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+# Underscores are not valid in strict host names but common in internal DNS.
+HOST_LABEL = r'[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?'
 HOST = re.compile(rf'{HOST_LABEL}(\.{HOST_LABEL})*')
 
 
@@ -534,18 +839,31 @@ def handle_connect(data):
     if not socket_operator():
         return
     with lock:
+        # Following ends first: the old camera is stopped while it is still
+        # the one driven, and the new one is not steered by the old picture.
+        follower.disable()
         if configured_target() is not None:
             success, msg = ensure_connected(force=True)
         elif data['mode'] in ('tcp', 'sony_udp'):
-            host = data['ip'].strip() if isinstance(data['ip'], str) else data['ip']
+            host = data.get('ip')
+            host = host.strip() if isinstance(host, str) else host
             if not valid_host(host):
                 success, msg = False, "Enter a host name or an IPv4 address, without http:// or a port"
-            elif not valid_port(data['port']):
+            elif not valid_port(data.get('port')):
                 success, msg = False, "The port has to be a number from 1 to 65535"
             else:
+                # Saved only once it is known to be a target.
+                connection.update(mode=data['mode'], ip=host, port=str(data['port']))
                 success, msg = connect({'mode': data['mode'], 'ip': host, 'port': int(data['port'])})
+                persist()
+        elif not str(data.get('port') or '').strip():
+            success, msg = False, "Enter the serial port"
+        elif not str(data.get('baud')).isdigit():
+            success, msg = False, "The baud rate has to be a number"
         else:
-            success, msg = ptz.connect_serial(data['port'], int(data['baud']))
+            connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
+            success, msg = connect({'mode': 'serial', 'port': data['port'], 'baud': int(data['baud'])})
+            persist()
         emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})
 
@@ -554,7 +872,10 @@ def handle_ptz(data):
     if not socket_operator():
         return
     with lock:
-        if ensure_connected()[0]:
+        refused = manual_refused(data.get('cmd', ''))
+        if refused:
+            emit('follow_error', {'msg': refused})
+        elif ensure_connected()[0]:
             try:
                 dispatch(data)
             except ValueError as e:
@@ -567,8 +888,33 @@ def handle_config(data):
     with lock:
         if 'pan_speed' in data:
             ptz.set_speed(data['pan_speed'], data['tilt_speed'], data['zoom_speed'])
+            manual.update(pan_speed=int(data['pan_speed']), tilt_speed=int(data['tilt_speed']), zoom_speed=int(data['zoom_speed']))
         if 'ir_disable' in data:
             ptz.ir_control(data['ir_disable'])
+            manual['ir_disable'] = bool(data['ir_disable'])
+        persist()
+
+@socketio.on('camera_settings')
+def handle_camera_settings(data):
+    if not socket_operator():
+        return
+    with lock:
+        for name in camera:
+            if isinstance(data.get(name), bool):
+                camera[name] = data[name]
+        ptz.invert_pan, ptz.invert_tilt = camera['invert_pan'], camera['invert_tilt']
+        persist()
+    socketio.emit('saved_settings', saved_settings())
+
+@socketio.on('follow_set')
+def handle_follow(data):
+    if not socket_operator():
+        return
+    try:
+        follower.apply(data)
+    except ValueError as e:
+        emit('follow_error', {'msg': str(e)})
+    socketio.emit('follow_state', follower.snapshot())
 
 if __name__ == '__main__':
     if configured_target() is not None:
