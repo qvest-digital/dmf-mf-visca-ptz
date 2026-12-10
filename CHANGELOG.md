@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0-rc.4](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-10)
+
+
+### Features
+
+* follow faces automatically from a face detection event stream ([#12](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/12)) ([316ae47](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/316ae478dcaf895b0973c472e3d28eb099864624))
+* **ui:** grab and drag the camera with a hand in the joystick grid ([#14](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/14)) ([27ff0b5](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/27ff0b5c257d27647418b8a55bc564a68b25e843))
+* **ui:** let the connect button disconnect and show only errors ([#16](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/16)) ([86f48a8](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/86f48a8a17560413e0a060aa081ca4e64a5ee1c2))
+
+
+### Bug Fixes
+
+* **ui:** fit and validate the host and port of the connection ([#15](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/15)) ([2b5f3d5](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/2b5f3d552b66fc2dbb7855dd4edcd5d8cf3dbfcc))
+* **ui:** treat the pan and tilt sliders as a share of top speed ([#13](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/13)) ([953760c](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/953760cfb9e0e9cfcd298e3f5695ea84cad726db))
+
 ## [1.0.0-rc.3](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-09)
 
 
