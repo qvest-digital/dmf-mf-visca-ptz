@@ -79,6 +79,16 @@
             border-color: var(--accent-color);
         }
 
+        #conn-ip,
+        #conn-port {
+            text-align: center;
+        }
+
+        #conn-ip.invalid,
+        #conn-port.invalid {
+            border-color: var(--danger-color);
+        }
+
         .conn-group {
             display: none;
             gap: 10px;
@@ -507,9 +517,10 @@
                     <option value="serial">Serial (RS232)</option>
                 </select>
                 <div id="tcp-fields" class="conn-group active">
-                    <input type="text" id="conn-ip" placeholder="192.168.1.100" value="192.168.1.28"
-                        style="width: 130px;">
-                    <input type="number" id="conn-port" placeholder="Port" value="5678" style="width: 80px;">
+                    <input type="text" id="conn-ip" placeholder="Host or IP" value="192.168.1.28" autocomplete="off"
+                        spellcheck="false" title="A host name or an IPv4 address" oninput="markHost(this)" style="width: 160px;">
+                    <input type="text" inputmode="numeric" maxlength="5" autocomplete="off" id="conn-port" placeholder="Port" value="5678"
+                        oninput="limitPort(this)" style="width: 100px;">
                 </div>
                 <div id="serial-fields" class="conn-group">
                     <input type="text" id="conn-com" placeholder="COM3" value="COM3" style="width: 130px;">
@@ -754,8 +765,42 @@
             document.getElementById('serial-fields').classList.toggle('active', mode === 'serial');
         }
 
+        // A host name or an IPv4 address; the same rule as the server's.
+        const HOST_LABEL = '[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+        const HOST_NAME = new RegExp('^' + HOST_LABEL + '(\\.' + HOST_LABEL + ')*$');
+        function validHost(value) {
+            if (value.length === 0 || value.length > 253 || !HOST_NAME.test(value)) return false;
+            if (/^[0-9.]+$/.test(value)) {
+                const parts = value.split('.');
+                return parts.length === 4 && parts.every((p) => /^(0|[1-9][0-9]{0,2})$/.test(p) && +p <= 255);
+            }
+            return true;
+        }
+        function markHost(el) {
+            el.classList.toggle('invalid', !validHost(el.value.trim()));
+        }
+
+        // A port is a whole number from 1 to 65535: nothing else can be typed.
+        function limitPort(el) {
+            let digits = el.value.replace(/\D/g, '').slice(0, 5);
+            if (+digits > 65535) digits = '65535';
+            if (digits !== el.value) el.value = digits;
+        }
+
         function connectCamera() {
             const mode = document.getElementById('conn-mode').value;
+            const port = +document.getElementById('conn-port').value;
+            if (mode !== 'serial' && !document.getElementById('conn-mode').disabled) {
+                const problem = !validHost(document.getElementById('conn-ip').value.trim())
+                    ? 'Enter a host name or an IPv4 address, without http:// or a port'
+                    : !(port >= 1 && port <= 65535) ? 'The port has to be a number from 1 to 65535' : '';
+                if (problem) {
+                    const el = document.getElementById('status-msg');
+                    el.innerText = problem;
+                    el.className = 'status-err';
+                    return;
+                }
+            }
             if (document.getElementById('conn-mode').disabled) {
                 // Bound to one camera: the server reconnects to it, and the
                 // settings saved for this origin stay as they were.
@@ -765,7 +810,7 @@
             }
             let data = { mode: mode };
             if (mode === 'tcp' || mode === 'sony_udp') {
-                data.ip = document.getElementById('conn-ip').value;
+                data.ip = document.getElementById('conn-ip').value.trim();
                 data.port = document.getElementById('conn-port').value;
             } else {
                 data.port = document.getElementById('conn-com').value;

@@ -4,8 +4,10 @@ import eventlet
 eventlet.monkey_patch()
 
 import functools
+import ipaddress
 import math
 import os
+import re
 import socket
 import serial
 import threading
@@ -807,6 +809,31 @@ def handle_socket_connect():
     emit('connection_status', {'success': success, 'msg': msg})
     send_page_state()
 
+# Underscores are not valid in strict host names but common in internal DNS.
+HOST_LABEL = r'[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?'
+HOST = re.compile(rf'{HOST_LABEL}(\.{HOST_LABEL})*')
+
+
+def valid_host(value):
+    """A host name or an IPv4 address, nothing else: no scheme, no port, no
+    path. Anything made of digits and dots has to be a whole IPv4 address,
+    since it would otherwise pass for a host name and fail only at connect."""
+    if not isinstance(value, str) or not 0 < len(value) <= 253 or not HOST.fullmatch(value):
+        return False
+    if re.fullmatch(r'[0-9.]+', value):
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError:
+            return False
+    return True
+
+
+def valid_port(value):
+    try:
+        return 1 <= int(value) <= 65535
+    except (TypeError, ValueError):
+        return False
+
 @socketio.on('connect_camera')
 def handle_connect(data):
     if not socket_operator():
@@ -818,9 +845,21 @@ def handle_connect(data):
         if configured_target() is not None:
             success, msg = ensure_connected(force=True)
         elif data['mode'] in ('tcp', 'sony_udp'):
-            connection.update(mode=data['mode'], ip=str(data['ip']), port=str(data['port']))
-            success, msg = connect({'mode': data['mode'], 'ip': data['ip'], 'port': int(data['port'])})
-            persist()
+            host = data.get('ip')
+            host = host.strip() if isinstance(host, str) else host
+            if not valid_host(host):
+                success, msg = False, "Enter a host name or an IPv4 address, without http:// or a port"
+            elif not valid_port(data.get('port')):
+                success, msg = False, "The port has to be a number from 1 to 65535"
+            else:
+                # Saved only once it is known to be a target.
+                connection.update(mode=data['mode'], ip=host, port=str(data['port']))
+                success, msg = connect({'mode': data['mode'], 'ip': host, 'port': int(data['port'])})
+                persist()
+        elif not str(data.get('port') or '').strip():
+            success, msg = False, "Enter the serial port"
+        elif not str(data.get('baud')).isdigit():
+            success, msg = False, "The baud rate has to be a number"
         else:
             connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
             success, msg = connect({'mode': 'serial', 'port': data['port'], 'baud': int(data['baud'])})
