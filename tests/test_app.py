@@ -168,6 +168,33 @@ class Unbound(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self.env)
 
+    def test_only_a_host_name_or_an_ipv4_address_is_a_host(self):
+        for good in ('127.0.0.1', '192.168.1.28', 'localhost', 'camera-1.studio.local', 'a', '0.0.0.0'):
+            self.assertTrue(app.valid_host(good), good)
+        for bad in ('', ' ', 'http://127.0.0.1', '127.0.0.1:5678', '999.1.1.1', '1.2.3', '1.2.3.4.5', '01.2.3.4',
+                    'a b', '-x.local', 'x-.local', 'a..b', 'cam/1', 'x' * 64 + '.local', 'a.' * 130 + 'a', None, 7):
+            self.assertFalse(app.valid_host(bad), bad)
+
+    def test_a_bad_host_is_refused_without_connecting(self):
+        sio = app.socketio.test_client(app.app)
+        for host in ('', 'http://127.0.0.1', '127.0.0.1:5678', '999.1.1.1'):
+            sio.get_received()
+            sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': host, 'port': 52381})
+            status = [e['args'][0] for e in sio.get_received() if e['name'] == 'connection_status'][-1]
+            self.assertFalse(status['success'], host)
+            self.assertIn('host name or an IPv4', status['msg'])
+            self.assertIsNone(app.ptz.connection_type)
+
+    def test_a_port_out_of_range_is_refused_without_connecting(self):
+        sio = app.socketio.test_client(app.app)
+        for port in (0, 65536, -1, 'abc', ''):
+            sio.get_received()
+            sio.emit('connect_camera', {'mode': 'tcp', 'ip': '127.0.0.1', 'port': port})
+            status = [e['args'][0] for e in sio.get_received() if e['name'] == 'connection_status'][-1]
+            self.assertFalse(status['success'], port)
+            self.assertIn('1 to 65535', status['msg'])
+            self.assertIsNone(app.ptz.connection_type)
+
     def test_without_camera_command_reports_disconnected(self):
         r = app.app.test_client().post('/api/command', json={'cmd': 'stop'})
         self.assertEqual(r.status_code, 502)
