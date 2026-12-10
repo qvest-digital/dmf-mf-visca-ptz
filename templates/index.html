@@ -382,9 +382,11 @@
         button.primary:disabled, button.primary.busy { opacity: 0.5; cursor: wait; box-shadow: none; transform: none; }
         button.primary.danger { background: var(--danger-color); color: #fff; }
         #auto-error { color: var(--danger-color); font-size: 0.85rem; min-height: 1.2em; margin-top: 6px; }
-        #auto-lock { display: none; text-align: center; color: var(--accent-color); font-size: 0.9rem; margin-bottom: 15px; }
-        .dashboard.auto-on #auto-lock { display: block; }
-        .dashboard.auto-on .panel { opacity: 0.45; pointer-events: none; }
+        /* The hint always takes its space, so showing it moves nothing. */
+        #auto-lock { visibility: hidden; margin-top: 15px; padding: 10px 12px; border-radius: 8px; text-align: center; font-size: 0.9rem; color: var(--accent-color); background: rgba(0, 229, 255, 0.1); border: 1px solid var(--accent-color); }
+        .dashboard.auto-on #auto-lock { visibility: visible; }
+        .dashboard.auto-on .panel { pointer-events: none; }
+        .dashboard.auto-on .panel > :not(#auto-lock) { opacity: 0.45; }
 
         /* Delineator style */
         .section-divider {
@@ -434,7 +436,6 @@
     </header>
 
     <div class="dashboard" id="dashboard">
-        <div id="auto-lock" style="grid-column: 1 / -1;"><i class="fas fa-robot"></i> Automatic following is on. Manual control is paused; Stop (or button A) ends it.</div>
         <!-- Pannello Sinistro: PTZ e Movimento -->
         <div class="panel">
             <h2>Movement (PT)</h2>
@@ -480,6 +481,7 @@
                     <button class="btn-small" onclick="sendCommand('led_off')">OFF</button>
                 </div>
             </div>
+            <div id="auto-lock"><i class="fas fa-robot"></i> Automatic following is on. Manual control is paused; Stop (or button A) ends it.</div>
         </div>
 
         <!-- Pannello Destro: Ottica, Esposizione e Colore -->

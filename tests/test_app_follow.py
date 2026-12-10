@@ -109,6 +109,20 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertIn(bytes.fromhex('8101 0407 00 ff'), sent)
 
 
+    def test_a_tick_that_races_with_stopping_does_not_start_the_camera_again(self):
+        # The loop computes its drive outside the lock. If following is
+        # switched off in between, the stale drive must not reach the camera,
+        # or a zoom started after the stop packets would never end.
+        def step(now):
+            self.f.disable()
+            return follow.Drive(zoom=-1, zoom_speed=5), 'following', None
+
+        self.f.tracker.step = step
+        self.f.tick(0.0)
+        zoom = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        self.assertEqual(zoom[-1], bytes.fromhex('8101 0407 00 ff'))
+
+
 class Applying(unittest.TestCase):
     def setUp(self):
         self.env = dict(os.environ)

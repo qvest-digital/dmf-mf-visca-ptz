@@ -559,6 +559,8 @@ class Follower:
         zoom = (drive.zoom, drive.zoom_speed)
         due = now - self.sent_at >= self.REFRESH
         with lock:
+            if not self.enabled:
+                return  # switched off since the drive was computed
             if not ensure_connected()[0]:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
