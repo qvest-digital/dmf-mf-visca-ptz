@@ -366,8 +366,15 @@
             color: var(--danger-color);
         }
 
-        .check { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: #bbb; cursor: pointer; }
-        .check input { padding: 0; }
+        /* A checkbox in the shape of the fields beside it. */
+        .check { display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: 8px 15px; border: 1px solid #555; border-radius: 5px; background: #222; color: white; font-size: 0.9rem; cursor: pointer; user-select: none; }
+        .check:hover, .check:focus-within { border-color: var(--accent-color); }
+        .check input { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: 16px; height: 16px; border: 1px solid #777; border-radius: 3px; background: #111; display: grid; place-content: center; cursor: pointer; }
+        .check input::after { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent-color); transform: scale(0); transition: transform .1s; }
+        .check input:checked { border-color: var(--accent-color); }
+        .check input:checked::after { transform: scale(1); }
+        #conn-btn.danger { background: var(--danger-color); color: #fff; }
+        #conn-btn:disabled { opacity: 0.5; cursor: wait; box-shadow: none; transform: none; }
 
         #auto-panel { width: 95%; max-width: 1000px; margin-bottom: 40px; }
         .auto-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 25px; }
@@ -428,9 +435,9 @@
                         <option value="115200">115200</option>
                     </select>
                 </div>
-                <button class="primary" id="conn-btn" onclick="connectCamera()">Connect</button>
                 <label class="check"><input type="checkbox" id="invert-pan" onchange="sendCameraSettings()"> Invert pan</label>
                 <label class="check"><input type="checkbox" id="invert-tilt" onchange="sendCameraSettings()"> Invert tilt</label>
+                <button class="primary" id="conn-btn" onclick="toggleCamera()">Connect</button>
             </div>
             <div id="status-msg">Disconnected</div>
             <div id="gp-status"><i class="fas fa-gamepad"></i> Gamepad Connected</div>
@@ -663,9 +670,37 @@
             document.getElementById('serial-fields').classList.toggle('active', mode === 'serial');
         }
 
+        // What the server says about the link, which the button and the
+        // fields follow. A camera fixed by the deployment can only be
+        // reconnected, never let go of.
+        let camera = { connected: false, locked: false };
+
+        function showCamera() {
+            const btn = document.getElementById('conn-btn');
+            const free = !camera.locked && !camera.connected;
+            ['conn-mode', 'conn-ip', 'conn-port', 'conn-com', 'conn-baud'].forEach(id => {
+                document.getElementById(id).disabled = !free;
+            });
+            btn.disabled = false;
+            btn.classList.toggle('danger', camera.connected && !camera.locked);
+            btn.innerText = camera.locked ? 'Reconnect' : camera.connected ? 'Disconnect' : 'Connect';
+        }
+
+        function toggleCamera() {
+            const btn = document.getElementById('conn-btn');
+            btn.disabled = true;  // until the server answers
+            if (camera.connected && !camera.locked) {
+                btn.innerText = 'Disconnecting...';
+                socket.emit('disconnect_camera');
+            } else {
+                btn.innerText = 'Connecting...';
+                connectCamera();
+            }
+        }
+
         function connectCamera() {
             const mode = document.getElementById('conn-mode').value;
-            if (document.getElementById('conn-mode').disabled) {
+            if (camera.locked) {
                 // Bound to one camera: the server reconnects to it, and the
                 // settings saved for this origin stay as they were.
                 document.getElementById('status-msg').innerText = "Connecting...";
@@ -697,7 +732,7 @@
             document.getElementById('ir-toggle').checked = cfg.manual.ir_disable;
             document.getElementById('invert-pan').checked = cfg.camera.invert_pan;
             document.getElementById('invert-tilt').checked = cfg.camera.invert_tilt;
-            if (document.getElementById('conn-mode').disabled) return;
+            if (camera.locked) return;
             const c = cfg.connection;
             document.getElementById('conn-mode').value = c.mode;
             document.getElementById('conn-ip').value = c.ip;
@@ -717,14 +752,15 @@
         // A deployment bound to one camera fixes the target: show it and keep
         // only the button, which reconnects to that same camera.
         socket.on('camera_config', (cfg) => {
-            if (!cfg.locked) return;
-            const t = cfg.configured;
-            document.getElementById('conn-mode').value = t.mode;
-            document.getElementById('conn-ip').value = t.ip;
-            document.getElementById('conn-port').value = t.port;
-            toggleConnFields();
-            ['conn-mode', 'conn-ip', 'conn-port'].forEach(id => document.getElementById(id).disabled = true);
-            document.getElementById('conn-btn').innerText = 'Reconnect';
+            camera = { connected: cfg.connected, locked: cfg.locked };
+            if (cfg.locked) {
+                const t = cfg.configured;
+                document.getElementById('conn-mode').value = t.mode;
+                document.getElementById('conn-ip').value = t.ip;
+                document.getElementById('conn-port').value = t.port;
+                toggleConnFields();
+            }
+            showCamera();
         });
 
         // With sign-in on, a socket without a session is refused and one
@@ -735,7 +771,8 @@
         socket.on('connection_status', (data) => {
             const el = document.getElementById('status-msg');
             el.innerText = data.msg;
-            el.className = data.success ? 'status-ok' : 'status-err';
+            // A deliberate disconnect is a success, but nothing to celebrate.
+            el.className = !data.success ? 'status-err' : camera.connected ? 'status-ok' : '';
         });
 
         function sendCommand(cmd) { socket.emit('ptz_command', { cmd: cmd }); }

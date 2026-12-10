@@ -108,6 +108,20 @@ class ViscaController:
         self.connection_type = None
         self.target = None
 
+    def disconnect(self):
+        """Stops the camera, then lets go of the link."""
+        if self.connection_type is not None:
+            try:
+                self.move('stop')
+                self.zoom('stop')
+            except OSError:
+                pass
+        for link in (self.ser, self.sock):
+            if link:
+                link.close()
+        self.ser = self.sock = None
+        self._reset()
+
     def connect_serial(self, port, baudrate=9600):
         self._reset()
         try:
@@ -799,6 +813,21 @@ def handle_connect(data):
             connection.update(mode='serial', com=str(data['port']), baud=str(data['baud']))
             success, msg = ptz.connect_serial(data['port'], int(data['baud']))
             persist()
+        emit('camera_config', status())
+    emit('connection_status', {'success': success, 'msg': msg})
+
+@socketio.on('disconnect_camera')
+def handle_disconnect_camera():
+    if not socket_operator():
+        return
+    with lock:
+        if configured_target() is not None:
+            # ensure_connected() would reopen it with the next command.
+            success, msg = False, "this camera is fixed by the deployment"
+        else:
+            follower.disable()
+            ptz.disconnect()
+            success, msg = True, "Disconnected"
         emit('camera_config', status())
     emit('connection_status', {'success': success, 'msg': msg})
 

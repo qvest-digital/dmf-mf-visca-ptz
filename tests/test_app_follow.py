@@ -202,3 +202,59 @@ class Persistence(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Disconnecting(unittest.TestCase):
+    """The page's Disconnect button: the camera is stopped, then let go."""
+
+    def setUp(self):
+        self.camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.camera.bind(('127.0.0.1', 0))
+        self.camera.settimeout(0.3)
+        self.env = dict(os.environ)
+        for name in ('VISCA_HOST', 'VISCA_PORT', 'VISCA_PROTOCOL', 'FACE_EVENTS_URL'):
+            os.environ.pop(name, None)
+        os.environ['VISCA_LOCAL_PORT'] = '0'
+        app.ptz = app.ViscaController()
+        app.follower = app.Follower()
+        self.sio = app.socketio.test_client(app.app)
+        self.sio.get_received()
+
+    def tearDown(self):
+        app.ptz.disconnect()
+        self.camera.close()
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def received(self, name):
+        return [e['args'][0] for e in self.sio.get_received() if e['name'] == name]
+
+    def connect(self):
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1',
+                                         'port': self.camera.getsockname()[1]})
+        self.assertTrue(self.received('camera_config')[-1]['connected'])
+        self.camera.recv(64)  # the sequence reset
+
+    def test_the_camera_is_stopped_and_the_link_is_closed(self):
+        self.connect()
+        self.sio.emit('disconnect_camera')
+        config = self.received('camera_config')[-1]
+        self.assertFalse(config['connected'])
+        self.assertIsNone(app.ptz.sock)
+        sent = [self.camera.recv(64)[8:] for _ in range(2)]
+        self.assertEqual(sent, [bytes.fromhex('8101 0601 0000 0303 ff'), bytes.fromhex('8101 0407 00 ff')])
+        r = app.app.test_client().post('/api/command', json={'cmd': 'move_left'})
+        self.assertEqual(r.status_code, 502)
+
+    def test_following_ends_with_the_connection(self):
+        self.connect()
+        app.follower.enabled = True
+        self.sio.emit('disconnect_camera')
+        self.assertFalse(app.follower.enabled)
+
+    def test_a_camera_fixed_by_the_deployment_stays_connected(self):
+        os.environ.update({'VISCA_HOST': '127.0.0.1', 'VISCA_PORT': str(self.camera.getsockname()[1])})
+        self.sio.emit('connect_camera', {'mode': 'sony_udp', 'ip': '127.0.0.1', 'port': 1})
+        self.sio.get_received()
+        self.sio.emit('disconnect_camera')
+        self.assertTrue(self.received('camera_config')[-1]['connected'])
