@@ -40,6 +40,22 @@
             padding: 15px 0;
             margin-bottom: 20px;
             box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+            position: relative;
+        }
+
+        .sign-out {
+            position: absolute;
+            top: 15px;
+            right: 20px;
+            color: #aaa;
+            font-size: 0.9rem;
+            text-decoration: none;
+        }
+
+        .sign-out:hover,
+        .sign-out:focus-visible {
+            color: var(--accent-color);
+            text-decoration: underline;
         }
 
         .header-content {
@@ -544,8 +560,8 @@
             </div>
             <div id="status-msg" class="status-err" hidden></div>
             <div id="gp-status"><i class="fas fa-gamepad"></i> Gamepad Connected</div>
-            {% if sign_out %}<a href="/auth/logout" style="color: #aaa;">Sign out</a>{% endif %}
         </div>
+        {% if sign_out %}<a class="sign-out" href="/auth/logout">Sign out</a>{% endif %}
     </header>
 
     <div class="dashboard" id="dashboard">

@@ -97,6 +97,14 @@ class SignIn(unittest.TestCase):
         self.assertFalse(sio.is_connected())
         self.assertEqual(self.received(), [])
 
+    def test_sign_out_sits_in_the_header_not_among_the_connection_controls(self):
+        self.sign_in()
+        html = self.client.get('/').get_data(as_text=True)
+        header = html[html.index('<header>'):html.index('</header>')]
+        link = header.index('/auth/logout')
+        self.assertIn('class="sign-out"', header[link - 40:link])
+        self.assertGreater(link, header.index('</div>', header.index('conn-row')))
+
     def test_healthz_needs_no_session(self):
         r = self.client.get('/healthz')
         self.assertEqual((r.status_code, r.data), (200, b'ok'))
