@@ -133,7 +133,7 @@
             gap: 20px;
             width: 95%;
             max-width: 1000px;
-            padding-bottom: 40px;
+            padding-bottom: 20px;
         }
 
         @media (max-width: 768px) {
@@ -366,6 +366,26 @@
             color: var(--danger-color);
         }
 
+        .check { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: #bbb; cursor: pointer; }
+        .check input { padding: 0; }
+
+        #auto-panel { width: 95%; max-width: 1000px; margin-bottom: 40px; }
+        .auto-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 25px; }
+        @media (max-width: 768px) { .auto-grid { grid-template-columns: 1fr; } }
+        #auto-view { width: 100%; aspect-ratio: 16 / 9; background: #0b0b0b; border: 1px solid #333; border-radius: 8px; display: block; }
+        .auto-status { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 0.85rem; color: #aaa; flex-wrap: wrap; }
+        #auto-state { font-weight: bold; }
+        .auto-row { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
+        .auto-row input { flex: 1; min-width: 0; }
+        .auto-row select { flex: 1; }
+        .auto-label { font-size: 0.8rem; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+        button.primary:disabled, button.primary.busy { opacity: 0.5; cursor: wait; box-shadow: none; transform: none; }
+        button.primary.danger { background: var(--danger-color); color: #fff; }
+        #auto-error { color: var(--danger-color); font-size: 0.85rem; min-height: 1.2em; margin-top: 6px; }
+        #auto-lock { display: none; text-align: center; color: var(--accent-color); font-size: 0.9rem; margin-bottom: 15px; }
+        .dashboard.auto-on #auto-lock { display: block; }
+        .dashboard.auto-on .panel { opacity: 0.45; pointer-events: none; }
+
         /* Delineator style */
         .section-divider {
             border-color: #333;
@@ -404,6 +424,8 @@
                     </select>
                 </div>
                 <button class="primary" id="conn-btn" onclick="connectCamera()">Connect</button>
+                <label class="check"><input type="checkbox" id="invert-pan" onchange="sendCameraSettings()"> Invert pan</label>
+                <label class="check"><input type="checkbox" id="invert-tilt" onchange="sendCameraSettings()"> Invert tilt</label>
             </div>
             <div id="status-msg">Disconnected</div>
             <div id="gp-status"><i class="fas fa-gamepad"></i> Gamepad Connected</div>
@@ -411,7 +433,8 @@
         </div>
     </header>
 
-    <div class="dashboard">
+    <div class="dashboard" id="dashboard">
+        <div id="auto-lock" style="grid-column: 1 / -1;"><i class="fas fa-robot"></i> Automatic following is on. Manual control is paused; Stop (or button A) ends it.</div>
         <!-- Pannello Sinistro: PTZ e Movimento -->
         <div class="panel">
             <h2>Movement (PT)</h2>
@@ -564,6 +587,62 @@
         </div>
     </div>
 
+    <div class="panel" id="auto-panel">
+        <h2>Automatic (face following)</h2>
+        <div class="auto-grid">
+            <div>
+                <canvas id="auto-view" width="640" height="360"></canvas>
+                <div class="auto-status">
+                    <span id="auto-state">Off</span>
+                    <span id="auto-info"></span>
+                </div>
+            </div>
+            <div>
+                <div class="auto-label">Face stream (events of the face detector)</div>
+                <div class="auto-row">
+                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events">
+                </div>
+                <div class="auto-row">
+                    <input type="password" id="auto-key" placeholder="Key (optional)" autocomplete="off">
+                    <button class="primary" id="auto-connect" onclick="toggleStream()">Connect</button>
+                </div>
+                <div class="auto-row">
+                    <button class="primary" id="auto-follow" onclick="toggleFollow()" style="flex:1">Start following</button>
+                </div>
+                <div id="auto-error"></div>
+                <hr class="section-divider">
+                <div class="auto-row">
+                    <select id="auto-mode" onchange="followSetting('mode', this.value)"></select>
+                    <select id="auto-shot" onchange="followSetting('shot', this.value)"></select>
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Max pan speed (1-24)</span> <span id="lbl-max_pan"></span></div>
+                    <input type="range" min="1" max="24" step="1" id="auto-max_pan" oninput="followLabel(this)" onchange="followSetting('max_pan', +this.value)">
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Max tilt speed (1-20)</span> <span id="lbl-max_tilt"></span></div>
+                    <input type="range" min="1" max="20" step="1" id="auto-max_tilt" oninput="followLabel(this)" onchange="followSetting('max_tilt', +this.value)">
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Max zoom speed (0-7)</span> <span id="lbl-max_zoom"></span></div>
+                    <input type="range" min="0" max="7" step="1" id="auto-max_zoom" oninput="followLabel(this)" onchange="followSetting('max_zoom', +this.value)">
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Wait before moving</span> <span id="lbl-delay"></span></div>
+                    <input type="range" min="0" max="10" step="0.5" id="auto-delay" oninput="followLabel(this)" onchange="followSetting('delay', +this.value)">
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Dead zone (share of picture)</span> <span id="lbl-dead_zone"></span></div>
+                    <input type="range" min="1" max="30" step="1" id="auto-dead_zone" oninput="followLabel(this)" onchange="followSetting('dead_zone', +this.value)">
+                </div>
+                <div class="slider-group">
+                    <div class="slider-header"><span>Minimum confidence</span> <span id="lbl-min_confidence"></span></div>
+                    <input type="range" min="0.1" max="1" step="0.05" id="auto-min_confidence" oninput="followLabel(this)" onchange="followSetting('min_confidence', +this.value)">
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         const socket = io();
 
@@ -588,35 +667,47 @@
                 socket.emit('connect_camera', { mode: mode });
                 return;
             }
-            localStorage.setItem('visca_mode', mode);
-            
             let data = { mode: mode };
             if (mode === 'tcp' || mode === 'sony_udp') {
                 data.ip = document.getElementById('conn-ip').value;
                 data.port = document.getElementById('conn-port').value;
-                localStorage.setItem('visca_ip', data.ip);
-                localStorage.setItem('visca_port', data.port);
             } else {
                 data.port = document.getElementById('conn-com').value;
                 data.baud = document.getElementById('conn-baud').value;
-                localStorage.setItem('visca_com', data.port);
-                localStorage.setItem('visca_baud', data.baud);
             }
             document.getElementById('status-msg').innerText = "Connecting...";
             socket.emit('connect_camera', data);
         }
 
-        function loadSavedConnection() {
-            if (document.getElementById('conn-mode').disabled) return;
-            if(localStorage.getItem('visca_mode')) document.getElementById('conn-mode').value = localStorage.getItem('visca_mode');
-            if(localStorage.getItem('visca_ip')) document.getElementById('conn-ip').value = localStorage.getItem('visca_ip');
-            if(localStorage.getItem('visca_port')) document.getElementById('conn-port').value = localStorage.getItem('visca_port');
-            if(localStorage.getItem('visca_com')) document.getElementById('conn-com').value = localStorage.getItem('visca_com');
-            if(localStorage.getItem('visca_baud')) document.getElementById('conn-baud').value = localStorage.getItem('visca_baud');
-            toggleConnFields();
+        // What the server kept from earlier: the page shows it, it does not
+        // push its own defaults.
+        function setSlider(id, labelId, value, suffix) {
+            document.getElementById(id).value = value;
+            document.getElementById(labelId).innerText = value + (suffix || '');
         }
-        
-        document.addEventListener("DOMContentLoaded", loadSavedConnection);
+        socket.on('saved_settings', (cfg) => {
+            setSlider('speed-pan', 'lbl-pan', cfg.manual.pan_speed, '%');
+            setSlider('speed-tilt', 'lbl-tilt', cfg.manual.tilt_speed, '%');
+            setSlider('speed-zoom', 'lbl-zoom', cfg.manual.zoom_speed);
+            document.getElementById('ir-toggle').checked = cfg.manual.ir_disable;
+            document.getElementById('invert-pan').checked = cfg.camera.invert_pan;
+            document.getElementById('invert-tilt').checked = cfg.camera.invert_tilt;
+            if (document.getElementById('conn-mode').disabled) return;
+            const c = cfg.connection;
+            document.getElementById('conn-mode').value = c.mode;
+            document.getElementById('conn-ip').value = c.ip;
+            document.getElementById('conn-port').value = c.port;
+            document.getElementById('conn-com').value = c.com;
+            document.getElementById('conn-baud').value = c.baud;
+            toggleConnFields();
+        });
+
+        function sendCameraSettings() {
+            socket.emit('camera_settings', {
+                invert_pan: document.getElementById('invert-pan').checked,
+                invert_tilt: document.getElementById('invert-tilt').checked
+            });
+        }
 
         // A deployment bound to one camera fixes the target: show it and keep
         // only the button, which reconnects to that same camera.
@@ -665,6 +756,14 @@
             if (gpIndex === -1) return;
             const gp = navigator.getGamepads()[gpIndex];
             if (!gp) return;
+
+            // While the camera follows faces only A (stop) is heard, and it ends that.
+            if (follow && follow.enabled) {
+                if (gp.buttons[0].pressed) socket.emit('ptz_command', { cmd: 'stop' });
+                lastPayloadStr = "";
+                requestAnimationFrame(gamepadLoop);
+                return;
+            }
 
             const DEADZONE = 0.10;
             const EXPO = 1.8;
@@ -750,7 +849,144 @@
         }
 
         toggleConnFields();
-        setTimeout(updateConfig, 500);
+
+        // --- AUTOMATIC MODE ---
+        let follow = null;
+        let pending = false;
+        let pendingTimer = null;
+        const STATE_TEXT = {
+            off: 'Off', no_stream: 'Waiting for the stream', no_face: 'No face, holding',
+            waiting: 'Waiting', moving: 'Moving', in_position: 'In position'
+        };
+
+        function followSend(data) {
+            pending = true;
+            document.getElementById('auto-error').innerText = '';
+            clearTimeout(pendingTimer);
+            pendingTimer = setTimeout(() => {
+                if (!pending) return;
+                pending = false;
+                document.getElementById('auto-error').innerText = 'No answer from the controller (read only?)';
+                renderFollow();
+            }, 4000);
+            socket.emit('follow_set', data);
+            renderFollow();
+        }
+        function followSetting(name, value) { followSend({ [name]: value }); }
+        function followLabel(el) {
+            const name = el.id.replace('auto-', '');
+            const text = name === 'delay' ? (+el.value).toFixed(1) + ' s'
+                : name === 'dead_zone' ? el.value + '%'
+                : name === 'min_confidence' ? Math.round(el.value * 100) + '%' : el.value;
+            document.getElementById('lbl-' + name).innerText = text;
+        }
+        function toggleStream() {
+            const data = { stream: !follow.stream.on };
+            if (!follow.locked) {
+                data.url = document.getElementById('auto-url').value;
+                const key = document.getElementById('auto-key').value;
+                if (key) data.key = key;
+            }
+            followSend(data);
+            document.getElementById('auto-key').value = '';
+        }
+        function toggleFollow() { followSend({ enabled: !follow.enabled }); }
+
+        socket.on('follow_error', (e) => {
+            pending = false;
+            document.getElementById('auto-error').innerText = e.msg;
+            renderFollow();
+        });
+        socket.on('follow_state', (st) => {
+            follow = st;
+            pending = false;
+            renderFollow();
+        });
+
+        function fillSelect(id, options, value) {
+            const el = document.getElementById(id);
+            if (el.options.length !== Object.keys(options).length) {
+                el.innerHTML = '';
+                for (const [k, label] of Object.entries(options)) el.add(new Option(label, k));
+            }
+            if (document.activeElement !== el) el.value = value;
+        }
+
+        function renderFollow() {
+            if (!follow) return;
+            const st = follow.stream, set = follow.settings;
+            document.getElementById('dashboard').classList.toggle('auto-on', follow.enabled);
+            fillSelect('auto-mode', follow.modes, set.mode);
+            fillSelect('auto-shot', follow.shots, set.shot);
+            for (const name of ['max_pan', 'max_tilt', 'max_zoom', 'delay', 'dead_zone', 'min_confidence']) {
+                const el = document.getElementById('auto-' + name);
+                if (document.activeElement !== el) el.value = set[name];
+                followLabel(el);
+            }
+            const url = document.getElementById('auto-url');
+            url.disabled = follow.locked || st.on;
+            if (document.activeElement !== url) url.value = follow.url;
+            const key = document.getElementById('auto-key');
+            key.disabled = follow.locked || st.on;
+            key.placeholder = follow.has_key ? 'Key (kept)' : 'Key (optional)';
+
+            const connect = document.getElementById('auto-connect');
+            connect.innerText = pending ? 'Working...' : (st.on ? 'Disconnect' : 'Connect');
+            connect.disabled = pending;
+            connect.classList.toggle('busy', pending);
+            const fbtn = document.getElementById('auto-follow');
+            fbtn.innerText = pending ? 'Working...' : (follow.enabled ? 'Stop following' : 'Start following');
+            fbtn.disabled = pending || (!follow.enabled && st.state !== 'connected');
+            fbtn.classList.toggle('busy', pending);
+            fbtn.classList.toggle('danger', follow.enabled);
+
+            if (!pending && follow.error) document.getElementById('auto-error').innerText = follow.error;
+
+            let text = STATE_TEXT[follow.state] || follow.state;
+            if (follow.state === 'waiting' && follow.wait != null) text += ' ' + follow.wait.toFixed(1) + ' s';
+            if (!follow.enabled) text = st.on ? 'Stream ' + st.state + (st.detail ? ' (' + st.detail + ')' : '') : 'Off';
+            document.getElementById('auto-state').innerText = text;
+            const v = follow.view;
+            document.getElementById('auto-info').innerText = st.state === 'connected'
+                ? v.faces.length + (v.faces.length === 1 ? ' face' : ' faces') + (v.latency_ms != null ? ', ' + v.latency_ms + ' ms' : '')
+                : '';
+            drawView(v);
+        }
+
+        function drawView(v) {
+            const c = document.getElementById('auto-view'), g = c.getContext('2d');
+            const W = c.width, H = c.height;
+            g.clearRect(0, 0, W, H);
+            g.strokeStyle = '#222'; g.lineWidth = 1;
+            for (const f of [1 / 3, 2 / 3]) {
+                g.beginPath(); g.moveTo(W * f, 0); g.lineTo(W * f, H); g.stroke();
+                g.beginPath(); g.moveTo(0, H * f); g.lineTo(W, H * f); g.stroke();
+            }
+            // The wanted framing: a face of the shot's size on the eye line, in the middle.
+            const goal = v.goal;
+            g.strokeStyle = '#ffffff55'; g.setLineDash([6, 6]);
+            const gh = goal.h * H;
+            g.strokeRect(W * goal.x - gh * 0.4, H * goal.y - gh * 0.38, gh * 0.8, gh);
+            g.setLineDash([]);
+            g.beginPath(); g.moveTo(0, H * goal.y); g.lineTo(W, H * goal.y); g.strokeStyle = '#ffffff22'; g.stroke();
+            for (const f of v.faces) {
+                g.lineWidth = f.followed ? 3 : 1.5;
+                g.strokeStyle = f.followed ? '#00e5ff' : '#777';
+                g.strokeRect(f.x * W, f.y * H, f.w * W, f.h * H);
+                g.beginPath(); g.moveTo(f.x * W, f.eye_y * H); g.lineTo((f.x + f.w) * W, f.eye_y * H);
+                g.stroke();
+            }
+            if (v.seen) {
+                g.fillStyle = '#ff2a6d';
+                g.beginPath(); g.arc(v.seen.x * W, v.seen.y * H, 5, 0, 7); g.fill();
+            }
+            // What the camera is doing now, as arrows at the edge.
+            const d = follow.drive;
+            g.fillStyle = '#00e5ff'; g.font = '22px sans-serif';
+            if (d.pan) g.fillText(d.pan < 0 ? '\u25C0' : '\u25B6', d.pan < 0 ? 10 : W - 30, H / 2);
+            if (d.tilt) g.fillText(d.tilt < 0 ? '\u25B2' : '\u25BC', W / 2 - 8, d.tilt < 0 ? 28 : H - 10);
+            if (d.zoom) g.fillText(d.zoom > 0 ? '+' : '\u2212', W - 30, H - 10);
+        }
     </script>
 </body>
 

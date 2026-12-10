@@ -114,11 +114,48 @@ without letting it be changed.
   `LISTEN_PORT`       `5000`                 Web server port
   `CORS_ALLOWED_ORIGINS` same origin         Comma-separated origins allowed to open the socket
   `SECRET_KEY`        random per start       Flask session key
+  `SETTINGS_FILE`     `settings.json` next to `app.py`   Where the settings are kept, see below
+  `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
+  `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
 
 ``` bash
 docker build -t visca-ptz .
 docker run -p 5000:5000 -e VISCA_HOST=192.168.0.100 visca-ptz
 ```
+
+### Settings
+
+Everything set on the page is kept on the server in `SETTINGS_FILE` (JSON,
+readable by its owner only, since it holds the stream key): manual speeds,
+IR toggle, the last connection, invert pan and tilt, and all Automatic
+settings. Whether the camera follows faces is not kept; it is off after every
+start. The camera's own image settings (exposure, white balance, format) are
+commands to the camera, which holds them itself. In the container the file is
+`/data/settings.json`; mount a volume there to keep it.
+
+Invert pan and invert tilt, next to the connection, turn the directions around
+for manual control and following alike, for a camera mounted upside down or
+mirrored.
+
+### Automatic mode
+
+The Automatic panel reads the Server-Sent Events of a face detection service
+(`GET /events`, event `faces` with the frame size and a box per face, optional
+bearer key) and keeps the camera on the faces. Connect
+the stream, then start following; while it follows, manual moves are refused
+and Stop (or gamepad A) ends it.
+
+  Setting                Default   Meaning
+  ---------------------- --------- ---------------------------------------------
+  Follow                 biggest   `biggest` face, or `all` faces kept in frame
+  Shot size              medium    Field size from extreme close-up to extreme wide, as the height of a face in the picture
+  Max pan / tilt / zoom  1 / 1 / 1 Highest VISCA speed used; the speed eases down towards the target
+  Wait before moving     1 s       An error has to last this long before the camera starts
+  Dead zone              6 %       Position error left alone; once moving it runs on until half of it
+  Minimum confidence     0.6       Faces below it are ignored
+
+The camera holds still when no face is seen or the stream is down. The API is
+`GET` and `POST /api/follow`.
 
 ### HTTP API
 
@@ -228,6 +265,8 @@ const MAX_TILT = 20;
 visca-ptz-web-controller/
 ├── app.py              # Flask backend + VISCA engine
 ├── auth.py             # OpenID Connect sign-in
+├── follow.py           # Automatic mode: stream reading and framing decisions
+├── store.py            # Settings file
 ├── requirements.txt    # Python dependencies
 ├── Dockerfile          # Container image
 ├── tests/              # Unit tests (python -m unittest discover -s tests)

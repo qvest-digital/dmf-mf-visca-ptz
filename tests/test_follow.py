@@ -1,0 +1,248 @@
+import json
+import unittest
+
+import follow
+from follow import Detection, Face, Settings, Tracker
+
+
+def face(ident, cx, cy, h, eye=None, confidence=0.9):
+    # A face box is about 0.8 as wide as it is high in pixels, so in fractions
+    # of a 16:9 picture it is 0.8 * h * 9 / 16 wide.
+    return Face(ident, confidence, cx, cy, cy - 0.12 * h if eye is None else eye, 0.8 * h * 9 / 16, h)
+
+
+def seen(tracker, faces, now):
+    tracker.observe(Detection(faces, 20, now))
+
+
+def settled(shot='medium'):
+    """A face of the wanted size, on the eye line, in the middle."""
+    _, h, eye_line = follow.SHOTS[shot]
+    return face(1, 0.5, eye_line + 0.12 * h, h, eye=eye_line)
+
+
+class SettingsTest(unittest.TestCase):
+    def test_defaults_are_the_slowest_the_camera_goes(self):
+        s = Settings()
+        self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (1, 1, 1))
+
+    def test_a_value_out_of_bounds_changes_nothing(self):
+        s = Settings()
+        with self.assertRaises(ValueError):
+            s.update({'max_pan': 5, 'max_tilt': 99})
+        self.assertEqual(s.max_pan, 1)
+
+    def test_values_are_checked(self):
+        s = Settings()
+        for bad in ({'mode': 'some'}, {'shot': 'huge'}, {'delay': 'x'}, {'delay': float('nan')},
+                    {'max_pan': True}, {'min_confidence': 0}, {'dead_zone': 31}):
+            with self.assertRaises(ValueError, msg=bad):
+                s.update(bad)
+
+    def test_numbers_may_come_as_strings(self):
+        s = Settings()
+        s.update({'max_pan': '4', 'delay': '2.5'})
+        self.assertEqual((s.max_pan, s.delay), (4, 2.5))
+
+
+class StreamParsing(unittest.TestCase):
+    def test_events_join_data_lines_and_skip_comments(self):
+        lines = [': keepalive', 'event: faces', 'data: {"a":', 'data:  1}', '', 'data: x', '', '']
+        self.assertEqual(list(follow.read_events(lines)),
+                         [('faces', '{"a":\n 1}'), ('message', 'x')])
+
+    def test_detection_in_fractions_of_the_picture(self):
+        data = {'version': 1, 'width': 1920, 'height': 1080, 'latencyMs': 23, 'faces': [
+            {'id': 7, 'confidence': 0.93, 'box': {'x': 864, 'y': 300, 'width': 192, 'height': 216},
+             'landmarks': {'rightEye': {'x': 960, 'y': 350}, 'leftEye': {'x': 1056, 'y': 360}}}]}
+        d = follow.parse_detection(data, 5.0)
+        f = d.faces[0]
+        self.assertAlmostEqual(f.cx, 0.5)
+        self.assertAlmostEqual(f.h, 0.2)
+        self.assertAlmostEqual(f.eye_y, 355 / 1080)
+        self.assertEqual((d.latency_ms, d.received), (23, 5.0))
+
+    def test_without_landmarks_the_eyes_are_placed_in_the_box(self):
+        data = {'version': 1, 'width': 100, 'height': 100, 'faces': [
+            {'id': 1, 'confidence': 1, 'box': {'x': 0, 'y': 10, 'width': 20, 'height': 20}}]}
+        self.assertAlmostEqual(follow.parse_detection(data, 0).faces[0].eye_y, 0.10 + 0.38 * 0.2)
+
+    def test_another_version_is_refused(self):
+        with self.assertRaises(ValueError):
+            follow.parse_detection({'version': 2, 'width': 1, 'height': 1, 'faces': []}, 0)
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.s = Settings()
+        self.s.update({'delay': 1.0, 'max_pan': 10, 'max_tilt': 10, 'max_zoom': 4})
+        self.t = Tracker(self.s)
+
+    def run_for(self, faces, start, seconds, step=0.1):
+        out = None
+        now = start
+        while now <= start + seconds + 1e-9:
+            seen(self.t, faces, now)
+            out = self.t.step(now)
+            now += step
+        return out
+
+    def test_a_framed_face_is_left_alone(self):
+        drive, state, _ = self.run_for([settled()], 0, 3)
+        self.assertTrue(drive.idle())
+        self.assertEqual(state, 'in_position')
+
+    def test_nothing_moves_before_the_delay_has_passed(self):
+        drive, state, wait = self.run_for([face(1, 0.8, 0.5, 0.18)], 0, 0.5)
+        self.assertTrue(drive.idle())
+        self.assertEqual(state, 'waiting')
+        self.assertGreater(wait, 0.3)
+
+    def test_a_face_that_returns_before_the_delay_never_moves_the_camera(self):
+        away, home = [face(1, 0.8, 0.5, 0.18)], [settled()]
+        for k in range(5):
+            self.run_for(away, k * 1.6, 0.6)
+            drive, state, _ = self.run_for(home, k * 1.6 + 0.7, 0.8)
+            self.assertTrue(drive.idle())
+
+    def test_pan_follows_the_face_after_the_delay_and_never_beyond_the_maximum(self):
+        drive, state, _ = self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
+        self.assertEqual(state, 'moving')
+        self.assertEqual(drive.pan, 1)
+        self.assertLessEqual(drive.pan_speed, 10)
+        drive, _, _ = self.run_for([face(1, 0.05, 0.5, 0.18)], 10, 1.5)
+        self.assertEqual(drive.pan, -1)
+
+    def test_speed_eases_down_close_to_the_target(self):
+        far = self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)[0]
+        near = Tracker(self.s)
+        t = near
+        out = None
+        for k in range(30):
+            seen(t, [face(1, 0.5 + 0.08, 0.5, 0.18)], k * 0.1)
+            out = t.step(k * 0.1)
+        self.assertLess(out[0].pan_speed, far.pan_speed)
+        self.assertGreaterEqual(out[0].pan_speed, 1)
+
+    def test_a_face_below_the_eye_line_tilts_down(self):
+        _, h, line = follow.SHOTS['medium']
+        drive, _, _ = self.run_for([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
+        self.assertEqual(drive.tilt, 1)
+
+    def test_a_small_face_zooms_in_and_a_big_one_out(self):
+        self.assertEqual(self.run_for([face(1, 0.5, 0.4, 0.05, eye=0.38)], 0, 1.5)[0].zoom, 1)
+        self.assertEqual(Tracker(self.s) and self.run_for([face(1, 0.5, 0.4, 0.5, eye=0.38)], 10, 1.5)[0].zoom, -1)
+
+    def test_the_shot_size_decides_how_big_the_face_should_be(self):
+        f = [face(1, 0.5, 0.4, 0.18, eye=0.38)]
+        self.s.update({'shot': 'medium'})
+        self.assertEqual(self.run_for(f, 0, 1.5)[0].zoom, 0)
+        self.s.update({'shot': 'close_up'})
+        self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
+
+    def test_movement_continues_until_inside_half_the_dead_zone(self):
+        self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
+        # 3 % off is inside the 6 % dead zone, but not inside half of it.
+        drive, state, _ = self.run_for([face(1, 0.53 + 0.0, 0.5, 0.18, eye=0.38)], 5, 0.3)
+        self.assertEqual(state, 'moving')
+        drive, state, _ = self.run_for([face(1, 0.51, 0.5, 0.18, eye=0.38)], 6, 2)
+        self.assertEqual(drive.pan, 0)
+
+    def test_no_face_or_a_stale_detection_stops_the_camera(self):
+        self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
+        seen(self.t, [], 2.0)
+        self.assertEqual(self.t.step(2.0)[1:], ('no_face', None))
+        self.assertTrue(self.t.step(2.0)[0].idle())
+        self.run_for([face(1, 0.95, 0.5, 0.18)], 5, 1.5)
+        self.assertEqual(self.t.step(5 + 1.5 + follow.STALE + 0.1)[1], 'no_face')
+
+    def test_faces_below_the_minimum_confidence_do_not_count(self):
+        self.s.update({'min_confidence': 0.8})
+        _, state, _ = self.run_for([face(1, 0.95, 0.5, 0.18, confidence=0.5)], 0, 2)
+        self.assertEqual(state, 'no_face')
+
+    def test_biggest_mode_follows_the_biggest_and_keeps_it_unless_clearly_beaten(self):
+        a, b = face(1, 0.2, 0.5, 0.18, eye=0.38), face(2, 0.8, 0.5, 0.17, eye=0.38)
+        seen(self.t, [a, b], 0)
+        self.assertEqual(self.t.followed, 1)
+        b2 = face(2, 0.8, 0.5, 0.19, eye=0.38)
+        seen(self.t, [a, b2], 0.1)
+        self.assertEqual(self.t.followed, 1)
+        b3 = face(2, 0.8, 0.5, 0.30, eye=0.38)
+        seen(self.t, [a, b3], 0.2)
+        self.assertEqual(self.t.followed, 2)
+
+    def test_all_mode_centres_the_group_and_zooms_out_to_fit_it(self):
+        self.s.update({'mode': 'all', 'shot': 'close_up'})
+        faces = [face(1, 0.02, 0.5, 0.3, eye=0.38), face(2, 0.98, 0.5, 0.3, eye=0.38)]
+        drive, _, _ = self.run_for(faces, 0, 1.5)
+        # Two close-ups cannot fit side by side, so it zooms out although a
+        # single face of this size asks to zoom in.
+        self.assertEqual(drive.zoom, -1)
+        self.assertEqual(drive.pan, 0)
+        self.assertEqual(self.run_for([face(1, 0.5, 0.5, 0.3, eye=0.38)], 10, 1.5)[0].zoom, 1)
+
+    def test_inverting_is_not_the_trackers_business(self):
+        self.assertFalse(hasattr(self.s, 'invert_pan'))
+
+
+class FakeResponse:
+    def __init__(self, status, lines):
+        self.status_code, self.lines = status, lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def iter_lines(self, decode_unicode=False):
+        return iter(self.lines)
+
+
+class StreamReading(unittest.TestCase):
+    EVENT = json.dumps({'version': 1, 'width': 100, 'height': 100, 'faces': [
+        {'id': 1, 'confidence': 1, 'box': {'x': 10, 'y': 10, 'width': 10, 'height': 10}}]})
+
+    def read(self, responses, key='', stops_after=1):
+        calls, got, states = [], [], []
+
+        def get(url, **kw):
+            calls.append(kw['headers'])
+            return responses[min(len(calls), len(responses)) - 1]
+
+        sleeps = []
+
+        def sleep(s):
+            sleeps.append(s)
+
+        follow.stream_events('http://x/events', key, lambda: len(calls) >= stops_after and bool(sleeps) or len(calls) > stops_after,
+                             got.append, lambda s, d: states.append((s, d)), get, sleep=sleep)
+        return calls, got, states, sleeps
+
+    def test_faces_events_become_detections_and_the_key_is_sent_as_bearer(self):
+        ok = FakeResponse(200, [': hi', 'event: faces', 'data: ' + self.EVENT, '', 'event: other', 'data: 1', ''])
+        calls, got, states, _ = self.read([ok], key='secret')
+        self.assertEqual(calls[0]['Authorization'], 'Bearer secret')
+        self.assertEqual(len(got), 1)
+        self.assertIn(('connected', ''), states)
+
+    def test_no_key_sends_no_authorization(self):
+        calls, *_ = self.read([FakeResponse(200, [])])
+        self.assertNotIn('Authorization', calls[0])
+
+    def test_a_refused_key_is_reported_and_retried_after_a_pause(self):
+        _, got, states, sleeps = self.read([FakeResponse(401, [])])
+        self.assertEqual(got, [])
+        self.assertIn('key refused', states[-1][1])
+        self.assertEqual(sleeps, [1.0])
+
+    def test_an_unreadable_event_is_reported_and_the_stream_goes_on(self):
+        bad = FakeResponse(200, ['event: faces', 'data: {nope', '', 'event: faces', 'data: ' + self.EVENT, ''])
+        _, got, states, _ = self.read([bad])
+        self.assertEqual(len(got), 1)
+        self.assertTrue(any(s == 'error' and 'unreadable' in d for s, d in states))
+
+
+if __name__ == '__main__':
+    unittest.main()
