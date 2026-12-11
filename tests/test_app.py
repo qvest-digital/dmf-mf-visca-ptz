@@ -249,10 +249,19 @@ class PageFields(unittest.TestCase):
 
 
 class AutomaticPanelLayout(unittest.TestCase):
+    def test_every_dropdown_leaves_room_right_of_its_arrow(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertRegex(page, r'(?s)\n        select \{[^}]*appearance: none;[^}]*padding-right: 40px;')
+        self.assertNotRegex(page, r'<select[^>]*padding: 5px;')
+
+    def test_the_preview_has_the_pixels_the_screen_shows_for_it(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('c.clientWidth * ratio', page)
+
     def test_the_stream_sits_above_the_full_width_preview_and_the_speeds_left_of_the_rest(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         order = [page.index(f'id="{name}"') for name in
-                 ('auto-url', 'auto-key', 'auto-connect', 'auto-view', 'auto-mode', 'auto-shot',
+                 ('auto-url', 'auto-key', 'auto-connect', 'auto-follow', 'auto-view', 'auto-mode', 'auto-shot',
                   'auto-max_pan', 'auto-max_tilt', 'auto-max_zoom',
                   'auto-delay', 'auto-dead_zone', 'auto-min_confidence')]
         self.assertEqual(order, sorted(order))
