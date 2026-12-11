@@ -324,13 +324,18 @@ class Tracker:
         ey = eye_y - SHOTS[s.shot][2]
         tolerance = s.dead_zone / 100
         lag = LAG + (self.latency_ms or 0) / 1000
-        pan = self.pan.update(ex, tolerance, s.delay, now, lag)
-        tilt = self.tilt.update(ey, tolerance, s.delay, now, lag)
+        # The wait keeps a camera at rest from chasing a face that steps
+        # aside. With an axis already moving the camera follows, and the
+        # others do not wait again: zooming shifts the picture, and a pan
+        # that waited a second each time would only nudge in between.
+        delay = 0.0 if any(a.moving for a in (self.pan, self.tilt, self.zoom)) else s.delay
+        pan = self.pan.update(ex, tolerance, delay, now, lag)
+        tilt = self.tilt.update(ey, tolerance, delay, now, lag)
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
         else:
-            zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now, lag)
+            zoom = self.zoom.update(size, ZOOM_TOLERANCE, delay, now, lag)
 
         def speed(error, top, full):
             return max(1, math.ceil(top * min(1.0, abs(error) / full)))

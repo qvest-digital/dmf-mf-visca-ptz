@@ -111,6 +111,22 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(state, 'waiting')
         self.assertGreater(wait, 0.3)
 
+    def test_a_moving_axis_spares_the_others_the_wait(self):
+        # Small and off to the side: zoom and pan both need to move.
+        face_ = [face(1, 0.8, 0.5, 0.05, eye=0.38)]
+        self.s.update({'delay': 3.0})
+        # Only the zoom error starts first when the pan is within tolerance.
+        seen(self.t, [face(1, 0.5, 0.4, 0.05, eye=0.38)], 0)
+        self.t.zoom.moving = True
+        seen(self.t, face_, 0.1)
+        drive, state, _ = self.t.step(0.1)
+        self.assertEqual((state, drive.pan, drive.zoom), ('moving', 1, 1))
+
+    def test_nothing_moving_means_every_axis_waits(self):
+        self.s.update({'delay': 3.0})
+        seen(self.t, [face(1, 0.8, 0.5, 0.05, eye=0.38)], 0)
+        self.assertEqual(self.t.step(0.1)[1], 'waiting')
+
     def test_a_face_that_returns_before_the_delay_never_moves_the_camera(self):
         away, home = [face(1, 0.8, 0.5, 0.18)], [settled()]
         for k in range(5):
