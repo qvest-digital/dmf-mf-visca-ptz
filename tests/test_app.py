@@ -248,6 +248,20 @@ class PageFields(unittest.TestCase):
         self.assertIn('data-1p-ignore', key)
 
 
+class AutomaticPanelLayout(unittest.TestCase):
+    def test_the_stream_sits_above_the_full_width_preview_and_the_speeds_left_of_the_rest(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        order = [page.index(f'id="{name}"') for name in
+                 ('auto-url', 'auto-key', 'auto-connect', 'auto-view', 'auto-mode', 'auto-shot',
+                  'auto-max_pan', 'auto-max_tilt', 'auto-max_zoom',
+                  'auto-delay', 'auto-dead_zone', 'auto-min_confidence')]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn('auto-grid', page, 'the preview shares no row with the controls')
+        panel = page[page.index('id="auto-panel"'):]
+        self.assertEqual(panel.count('class="auto-sliders"'), 1)
+        self.assertEqual(panel[panel.index('class="auto-sliders"'):].count('<div>\n'), 2, 'two slider columns')
+
+
 class DefaultSpeeds(unittest.TestCase):
     def test_a_start_without_a_settings_file_uses_ten_percent_and_zoom_three(self):
         # Startup applies the saved or default values to the controller, so a

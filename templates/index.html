@@ -507,14 +507,18 @@
         #conn-btn:disabled { opacity: 0.5; cursor: wait; box-shadow: none; transform: none; }
 
         #auto-panel { width: 95%; max-width: 1000px; margin-bottom: 40px; }
-        .auto-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 25px; }
-        @media (max-width: 768px) { .auto-grid { grid-template-columns: 1fr; } }
+        .auto-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 0 25px; }
+        @media (max-width: 768px) { .auto-sliders { grid-template-columns: 1fr; } }
         #auto-view { width: 100%; aspect-ratio: 16 / 9; background: #0b0b0b; border: 1px solid #333; border-radius: 8px; display: block; }
         .auto-status { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 0.85rem; color: #aaa; flex-wrap: wrap; }
         #auto-state { font-weight: bold; }
         .auto-row { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
         .auto-row input { flex: 1; min-width: 0; }
         .auto-row select { flex: 1; }
+        /* Room for the key's "Key (kept)" and a little more. */
+        .auto-row input.masked { flex: none; width: 8.5em; }
+        /* The browser's arrow sits against the edge; this one has room. */
+        .auto-row select { appearance: none; -webkit-appearance: none; padding-right: 40px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23ccc' stroke-width='2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 16px center; }
         .auto-label { font-size: 0.8rem; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
         button.primary:disabled, button.primary.busy { opacity: 0.5; cursor: wait; box-shadow: none; transform: none; }
         button.primary.danger { background: var(--danger-color); color: #fff; }
@@ -734,32 +738,28 @@
 
     <div class="panel" id="auto-panel">
         <h2>Automatic (face following)</h2>
-        <div class="auto-grid">
+        <div class="auto-label">Face stream (events of the face detector)</div>
+        <div class="auto-row">
+            <input type="text" id="auto-url" placeholder="http://localhost:8081/events" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" oninput="this.dataset.edited = '1'">
+            <input type="text" class="masked" id="auto-key" placeholder="Key (optional)" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" spellcheck="false">
+            <button class="primary" id="auto-connect" onclick="toggleStream()">Connect</button>
+        </div>
+        <div id="auto-error"></div>
+        <canvas id="auto-view" width="640" height="360"></canvas>
+        <div class="auto-status">
+            <span id="auto-state">Off</span>
+            <span id="auto-info"></span>
+        </div>
+        <div class="auto-row">
+            <button class="primary" id="auto-follow" onclick="toggleFollow()" style="flex:1">Start following</button>
+        </div>
+        <hr class="section-divider">
+        <div class="auto-row">
+            <select id="auto-mode" onchange="followSetting('mode', this.value)"></select>
+            <select id="auto-shot" onchange="followSetting('shot', this.value)"></select>
+        </div>
+        <div class="auto-sliders">
             <div>
-                <canvas id="auto-view" width="640" height="360"></canvas>
-                <div class="auto-status">
-                    <span id="auto-state">Off</span>
-                    <span id="auto-info"></span>
-                </div>
-            </div>
-            <div>
-                <div class="auto-label">Face stream (events of the face detector)</div>
-                <div class="auto-row">
-                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" oninput="this.dataset.edited = '1'">
-                </div>
-                <div class="auto-row">
-                    <input type="text" class="masked" id="auto-key" placeholder="Key (optional)" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" spellcheck="false">
-                    <button class="primary" id="auto-connect" onclick="toggleStream()">Connect</button>
-                </div>
-                <div class="auto-row">
-                    <button class="primary" id="auto-follow" onclick="toggleFollow()" style="flex:1">Start following</button>
-                </div>
-                <div id="auto-error"></div>
-                <hr class="section-divider">
-                <div class="auto-row">
-                    <select id="auto-mode" onchange="followSetting('mode', this.value)"></select>
-                    <select id="auto-shot" onchange="followSetting('shot', this.value)"></select>
-                </div>
                 <div class="slider-group">
                     <div class="slider-header"><span>Max pan speed (1-24)</span> <span id="lbl-max_pan"></span></div>
                     <input type="range" min="1" max="24" step="1" id="auto-max_pan" oninput="followLabel(this)" onchange="followSetting('max_pan', +this.value)">
@@ -772,6 +772,8 @@
                     <div class="slider-header"><span>Max zoom speed (Off, 0-7)</span> <span id="lbl-max_zoom"></span></div>
                     <input type="range" min="-1" max="7" step="1" id="auto-max_zoom" oninput="followLabel(this)" onchange="followSetting('max_zoom', +this.value)">
                 </div>
+            </div>
+            <div>
                 <div class="slider-group">
                     <div class="slider-header"><span>Wait before moving</span> <span id="lbl-delay"></span></div>
                     <input type="range" min="0" max="10" step="0.5" id="auto-delay" oninput="followLabel(this)" onchange="followSetting('delay', +this.value)">
@@ -1405,7 +1407,9 @@
             g.fillStyle = '#00e5ff'; g.font = '22px sans-serif';
             if (d.pan) g.fillText(d.pan < 0 ? '\u25C0' : '\u25B6', d.pan < 0 ? 10 : W - 30, H / 2);
             if (d.tilt) g.fillText(d.tilt < 0 ? '\u25B2' : '\u25BC', W / 2 - 8, d.tilt < 0 ? 28 : H - 10);
-            if (d.zoom) g.fillText(d.zoom > 0 ? '+' : '\u2212', W - 30, H - 10);
+            // Half as big again as the arrows, and bold: it is the one that is hard to see.
+            g.font = 'bold 33px sans-serif';
+            if (d.zoom) g.fillText(d.zoom > 0 ? '+' : '\u2212', W - 42, H - 12);
         }
     </script>
 </body>
