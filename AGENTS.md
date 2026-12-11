@@ -1,7 +1,125 @@
 # visca-ptz
 
 Flask/SocketIO controller for a VISCA PTZ camera, with an Automatic mode that
-follows faces. `README.md` describes setup, settings and the HTTP API.
+follows faces. Public repository `qvest-digital/dmf-mf-visca-ptz`. `README.md`
+describes setup, environment variables, settings, the HTTP API, sign-in and the
+project structure (sections "Settings", "Automatic mode", "HTTP API",
+"Sign-in", "Configuration"); this file covers what those do not.
+
+## Modules
+
+Flat layout, no package. The Dockerfile copies `app.py auth.py follow.py
+store.py` and `templates/` only.
+
+- `follow.py` is pure: no Flask, no camera, no sockets of its own. `Settings`
+  (bounds in `FIELDS`, `update()` validates everything before changing
+  anything), `Tracker` (`observe()` takes detections, `step(now)` returns
+  `(Drive, state, wait)`), `Axis` (per-axis hysteresis), `parse_detection` and
+  `read_events` (SSE parsing), `stream_events` (reconnecting reader, takes
+  `get` so tests inject their own).
+- `app.py` holds all I/O. `ViscaController` writes to serial, TCP or Sony UDP.
+  `Follower` owns a `Tracker`, the stream reader task and the drive loop.
+  Module-level state (`ptz`, `manual`, `connection`, `camera`, `follower`,
+  `store`, `auth`) is read at import from the environment and the settings
+  file, so tests replace it (`app.ptz = app.ViscaController()`,
+  `app.store.path = None`, `app.use(...)`).
+- `auth.py` is OIDC sign-in (code flow with PKCE, state, nonce, ID token
+  verified against the issuer's keys, refresh) with in-memory sessions.
+- `store.py` writes the settings JSON through a temp file and `os.replace`; an
+  unreadable file means defaults, an unwritable one is logged and ignored.
+- `templates/index.html` is the whole front end, one file.
+
+`app.py` does `eventlet.monkey_patch()` before any other import; keep it first,
+a blocking connect or sleep would otherwise stall every client and `/healthz`.
+Use `socketio.sleep` and `socketio.start_background_task`, not threads.
+
+## Following faces
+
+1. `follow.stream_events` reads the face-detect SSE stream in a background
+   task; each `faces` event becomes a `Detection` and goes to
+   `Tracker.observe`. A stream restart bumps `Follower.generation`, so a stale
+   reader's callbacks are dropped.
+2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
+   and every second tick a `follow_state` snapshot is emitted to all clients.
+3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
+   passed; zoom is refreshed every 0.25 s while moving. A zoom packet that
+   goes out in the same tick as a pan/tilt packet waits `ZOOM_GAP` behind it.
+   A send that reaches nobody raises `OSError` and `disable()`s following.
+
+Decisions that look odd and are deliberate:
+
+- `Axis` starts a move only after the error has stayed above the dead zone for
+  `delay`, and stops inside half the dead zone (hysteresis). It also stops
+  early by `closing rate * lag` (`LAG` plus detector latency), capped at
+  `MAX_LEAD` times the dead zone, because the error trails the camera.
+- No face, or a detection older than `STALE` (1 s), resets all axes and drives
+  nothing.
+- `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in
+  motion is stopped, once; the camera's zoom is otherwise left alone.
+- Following is never persisted and starts off. Everything else (`manual`,
+  `connection`, `camera`, `follow` settings, stream url and key) goes through
+  `persist()` into `SETTINGS_FILE`; the file holds the stream key.
+- With `VISCA_HOST`, `FACE_EVENTS_URL` or `VISCA_INVERT_*` set, that value is
+  fixed and the UI and API cannot change it.
+- A manual move or zoom is refused with 409 while following; `stop` ends
+  following. Connecting disables following first.
+- All camera access holds `lock` (an `RLock`): connecting swaps the socket and
+  every Sony packet takes the next sequence number.
+
+## Camera protocol
+
+`_send_raw` frames Sony VISCA over IP as payload type `0100`, payload length,
+a 32-bit sequence number, then the VISCA bytes. `connect_sony_udp` sets the
+sequence to 0 and sends a control RESET (`02 00 00 01 00 00 00 00 01`), after
+which the camera expects numbers from 1. Serial and TCP send bare VISCA and run
+`init_camera` on connect. Nothing reads the camera's replies. Pan and tilt
+speeds are 1 to 24 and 1 to 20.
+
+## Access control
+
+With the OIDC variables unset, `auth` is `None` and everything is open. With
+them set there are two roles: `viewer` (any signed-in user) and `operator`
+(the operator role found in the role claim). Decorators in `app.py`: `page`
+redirects to login, `viewer` answers 401, `operator` also requires a
+same-origin request (403) and the operator role (403). Socket events check
+`socket_operator()`. `/healthz` and `/auth/*` need no session; `/api/log` also
+accepts a loopback peer. Every new write endpoint or socket event takes
+`operator`.
+
+## Tests
+
+From the repository root, in a venv with `pip install -r requirements.txt`:
+
+``` bash
+python -m unittest discover -s tests
+```
+
+`test_follow.py` is pure; `test_app.py` and `test_app_follow.py` use a local UDP
+socket as the camera; `test_auth.py` starts `tests/issuer.py`, a fake OIDC
+provider, as a subprocess and talks to it over localhost. Sandboxes that block
+local sockets or binding fail those, not the pure ones. A test must fail
+without the change it covers.
+
+## Build and release
+
+- `build.yml` runs the unit tests on Python 3.12, builds the image, writes a
+  CycloneDX SBOM, and fails on fixable HIGH or CRITICAL Trivy findings not
+  accepted in `.trivyignore.yaml` (entries need a reason and an expiry). Pull
+  requests build without pushing. Image `ghcr.io/qvest-digital/dmf-mf-visca-ptz`
+  is tagged with the short commit SHA on every push, `latest` on `main`, and
+  the version when a GitHub release is published.
+- `release-please.yml` runs on `main`. `release-please-config.json` uses
+  release type `simple` with prereleases (`rc`), tags `vX.Y.Z-rc.N`, and keeps
+  `docs` and `test` out of the changelog. Merging its release PR publishes the
+  release; never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand.
+- The Dockerfile runs as UID 65532 and keeps the settings file in `/data`.
+
+## Conventions
+
+Conventional Commits with a scope (`ui`, `image`, `follow` and so on); the PR
+title becomes the changelog entry. ASCII only in code, comments, docs and
+commit messages. Match the existing style: docstrings state behaviour and the
+reason, constants carry a comment saying what they mean.
 
 ## What was sent to the camera
 
