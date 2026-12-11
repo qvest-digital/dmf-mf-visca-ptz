@@ -78,6 +78,18 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertGreater(len(self.packets()), 0)
         self.assertGreater(first, 0)
 
+    def test_a_zoom_in_motion_is_not_repeated_but_a_stop_is(self):
+        drive = [follow.Drive(zoom=1, zoom_speed=1)]
+        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        for now in (0.0, 1.2, 2.4, 3.6):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')])
+        drive[0] = follow.Drive(zoom=0)
+        for now in (3.7, 4.9, 6.1):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 3)
+
     def test_the_cameras_inversion_turns_the_direction_around(self):
         app.ptz.invert_pan = True
         for now in (0.0, 1.2):

@@ -676,7 +676,9 @@ class Follower:
             if pt != self.last_pt or due:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, sent = pt, True
-            if zoom != self.last_zoom or due:
+            # A zoom in motion runs until it is stopped, and a camera may
+            # restart its ramp on a repeated command: only a stop is refreshed.
+            if zoom != self.last_zoom or (due and drive.zoom == 0):
                 ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[drive.zoom], drive.zoom_speed)
                 self.last_zoom, sent = zoom, True
             if sent:
