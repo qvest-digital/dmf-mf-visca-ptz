@@ -1,5 +1,6 @@
 import json
 import unittest
+import unittest.mock
 
 import follow
 from follow import Detection, Face, Settings, Tracker
@@ -79,6 +80,16 @@ class StreamParsing(unittest.TestCase):
         with self.assertRaises(ValueError):
             follow.parse_detection(eyes, 0)
 
+    def test_a_latency_that_is_not_a_finite_nonnegative_number_is_refused(self):
+        # step() adds the latency to the lag, so a bad one would raise there
+        # on every tick instead of being treated as an unreadable event.
+        for bad in ('bad', float('nan'), float('inf'), -1, {}, [1]):
+            with self.assertRaises((ValueError, TypeError), msg=repr(bad)):
+                follow.parse_detection({'version': 1, 'width': 1, 'height': 1, 'faces': [], 'latencyMs': bad}, 0)
+        data = {'version': 1, 'width': 1, 'height': 1, 'faces': []}
+        self.assertIsNone(follow.parse_detection(data, 0).latency_ms)
+        self.assertEqual(follow.parse_detection(dict(data, latencyMs=12), 0).latency_ms, 12)
+
     def test_another_version_is_refused(self):
         with self.assertRaises(ValueError):
             follow.parse_detection({'version': 2, 'width': 1, 'height': 1, 'faces': []}, 0)
@@ -109,6 +120,22 @@ class TrackerTest(unittest.TestCase):
         self.assertTrue(drive.idle())
         self.assertEqual(state, 'waiting')
         self.assertGreater(wait, 0.3)
+
+    def test_a_moving_axis_spares_the_others_the_wait(self):
+        # Small and off to the side: zoom and pan both need to move.
+        face_ = [face(1, 0.8, 0.5, 0.05, eye=0.38)]
+        self.s.update({'delay': 3.0})
+        # Only the zoom error starts first when the pan is within tolerance.
+        seen(self.t, [face(1, 0.5, 0.4, 0.05, eye=0.38)], 0)
+        self.t.zoom.moving = True
+        seen(self.t, face_, 0.1)
+        drive, state, _ = self.t.step(0.1)
+        self.assertEqual((state, drive.pan, drive.zoom), ('moving', 1, 1))
+
+    def test_nothing_moving_means_every_axis_waits(self):
+        self.s.update({'delay': 3.0})
+        seen(self.t, [face(1, 0.8, 0.5, 0.05, eye=0.38)], 0)
+        self.assertEqual(self.t.step(0.1)[1], 'waiting')
 
     def test_a_face_that_returns_before_the_delay_never_moves_the_camera(self):
         away, home = [face(1, 0.8, 0.5, 0.18)], [settled()]
@@ -161,9 +188,10 @@ class TrackerTest(unittest.TestCase):
         self.s.update({'shot': 'close_up'})
         self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
 
+    @unittest.mock.patch.object(follow, 'STOP_BELOW', 0.5)
     def test_movement_continues_until_inside_half_the_dead_zone(self):
         self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
-        # 3 % off is inside the 6 % dead zone, but not inside half of it.
+        # 3 % off is inside the 5 % dead zone, but not inside half of it.
         drive, state, _ = self.run_for([face(1, 0.53 + 0.0, 0.5, 0.18, eye=0.38)], 5, 0.3)
         self.assertEqual(state, 'moving')
         drive, state, _ = self.run_for([face(1, 0.51, 0.5, 0.18, eye=0.38)], 6, 2)
@@ -303,3 +331,68 @@ class StreamReading(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EarlyStop(unittest.TestCase):
+    def stop_error(self, lag, rate=0.2):
+        """The error at which a move that closes in at rate per second ends."""
+        axis = follow.Axis()
+        error, now = 0.2, 0.0
+        axis.update(error, 0.06, 0.0, now, lag)
+        while axis.update(error, 0.06, 0.0, now, lag):
+            now += 0.1
+            error -= rate * 0.1
+        return error
+
+    def test_a_closing_camera_is_stopped_before_the_dead_zone_is_reached(self):
+        # The error shows a move late, so the camera has gone on by the time
+        # a stop at half the dead zone has been seen.
+        self.assertAlmostEqual(self.stop_error(0), 0.03, delta=0.021)
+        self.assertGreater(self.stop_error(0.6), self.stop_error(0))
+
+    def test_the_stop_comes_earlier_the_faster_the_camera_closes_in(self):
+        self.assertGreater(self.stop_error(0.6, 0.3), self.stop_error(0.6, 0.1))
+
+    def test_a_move_that_just_left_the_dead_zone_still_runs_a_step(self):
+        axis = follow.Axis()
+        axis.update(0.07, 0.06, 0.0, 0.0, 5.0)
+        self.assertTrue(axis.update(0.07, 0.06, 0.0, 0.1, 5.0))
+
+    def test_a_move_never_ends_at_an_error_that_starts_one(self):
+        # With a far too long lag the stop is as early as it gets; the error
+        # it ends at must still be one the axis would leave alone.
+        axis = follow.Axis()
+        error, now = 0.5, 0.0
+        axis.update(error, 0.15, 0.0, now, 30.0)
+        while axis.update(error, 0.15, 0.0, now, 30.0):
+            now += 0.1
+            error -= 0.05
+        self.assertLessEqual(error, 0.15)
+
+    def test_zoom_and_pan_are_chased_apart_without_stopping_each_other(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_pan': 10, 'max_zoom': 4})
+        t = Tracker(s)
+        for k in range(40):
+            now = k * 0.1
+            # The face closes in on both targets, never crossing either.
+            x, h = 0.8 - 0.005 * k, 0.05 + 0.002 * k
+            t.observe(Detection([face(1, x, 0.4, h, eye=0.38)], 16, now))
+            drive = t.step(now)[0]
+            if k > 2:
+                self.assertEqual((drive.pan, drive.zoom), (1, 1), f"tick {k}")
+
+    def test_the_detector_latency_is_part_of_the_lag(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_pan': 10})
+        slow, quick = Tracker(s), Tracker(s)
+        stops = []
+        for t, latency in ((slow, 800), (quick, 0)):
+            error, now = 0.4, 0.0
+            while True:
+                t.observe(Detection([face(1, 0.5 + error, 0.5, 0.18, eye=0.38)], latency, now))
+                if not t.step(now)[0].pan and now > 0.2:
+                    break
+                error, now = error - 0.002, now + 0.1
+            stops.append(error)
+        self.assertGreater(stops[0], stops[1])

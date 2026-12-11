@@ -78,6 +78,18 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertGreater(len(self.packets()), 0)
         self.assertGreater(first, 0)
 
+    def test_a_zoom_in_motion_is_repeated_four_times_a_second_and_a_stop_every_second(self):
+        drive = [follow.Drive(zoom=1, zoom_speed=1)]
+        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        for now in (0.0, 0.1, 0.3, 0.4, 0.6):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')] * 3)
+        drive[0] = follow.Drive(zoom=0)
+        for now in (0.7, 0.9, 1.7):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 2)
+
     def test_with_zoom_off_the_camera_zoom_is_left_alone_but_a_zoom_in_motion_is_stopped_once(self):
         self.f.settings.update({'max_zoom': -1})
         drive = [follow.Drive(zoom=1, zoom_speed=1)]
@@ -94,6 +106,12 @@ class FollowingTheCamera(unittest.TestCase):
         for now in (2.1, 3.5, 5.0):
             self.f.tick(now)
         self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
+
+    def test_a_zoom_follows_a_pan_in_the_same_tick_with_a_gap(self):
+        self.f.tracker.step = lambda now: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
+        self.f.tick(0.0)
+        self.assertEqual([p[1:4] for p in self.packets()],
+                         [bytes.fromhex('01 06 01'), bytes.fromhex('01 04 07')])
 
     def test_a_drive_that_predates_switching_zoom_off_is_sent_as_a_stop(self):
         drive = follow.Drive(zoom=1, zoom_speed=1)

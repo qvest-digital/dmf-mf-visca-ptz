@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import app
 app.store.path = None  # the tests keep no settings file
@@ -271,3 +272,45 @@ class DefaultSpeeds(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CommandLog(unittest.TestCase):
+    def setUp(self):
+        app.command_log.clear()
+        self.camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.camera.bind(('127.0.0.1', 0))
+        self.addCleanup(self.camera.close)
+        self.ptz = app.ViscaController()
+        self.addCleanup(lambda: self.ptz.sock and self.ptz.sock.close())
+        self.ptz.connect_sony_udp('127.0.0.1', self.camera.getsockname()[1], 0)
+
+    def test_every_command_is_logged_with_time_and_sequence_number(self):
+        self.ptz.zoom('tele', 1)
+        self.ptz.zoom('stop', 0)
+        first, second = app.command_log
+        stamp, seq, number, packet = first.split(' ', 3)
+        self.assertRegex(stamp, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$')
+        self.assertEqual((seq, number, packet), ('seq', '1', '81 01 04 07 21 ff'))
+        self.assertTrue(second.endswith('seq 2 81 01 04 07 00 ff'))
+
+    def test_the_log_keeps_only_the_newest_lines(self):
+        for _ in range(app.LOG_LINES + 5):
+            self.ptz.zoom('stop', 0)
+        self.assertEqual(len(app.command_log), app.LOG_LINES)
+        self.assertTrue(app.command_log[-1].split(' ')[2] == str(app.LOG_LINES + 5))
+
+    def test_the_log_is_served_as_text(self):
+        self.ptz.zoom('tele', 1)
+        r = app.app.test_client().get('/api/log')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, 'text/plain')
+        self.assertIn('81 01 04 07 21 ff', r.get_data(as_text=True))
+
+    def test_a_caller_outside_the_pod_has_to_sign_in_and_one_inside_does_not(self):
+        class Signin:
+            def current(self):
+                return None
+        with mock.patch.object(app, 'auth', Signin()):
+            client = app.app.test_client()
+            self.assertEqual(client.get('/api/log', environ_overrides={'REMOTE_ADDR': '10.1.2.3'}).status_code, 401)
+            self.assertEqual(client.get('/api/log', environ_overrides={'REMOTE_ADDR': '127.0.0.1'}).status_code, 200)

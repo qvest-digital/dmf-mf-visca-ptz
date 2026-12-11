@@ -3,6 +3,8 @@
 import eventlet
 eventlet.monkey_patch()
 
+import collections
+import datetime
 import functools
 import ipaddress
 import math
@@ -51,6 +53,12 @@ def from_percent(percent, top):
     return max(1, math.ceil(percent * top / 100))
 
 
+# The last commands sent to the camera, newest last, kept in memory only:
+# what was sent when is what explains a camera that did not move.
+LOG_LINES = 10000
+command_log = collections.deque(maxlen=LOG_LINES)
+
+
 class ViscaController:
     def __init__(self):
         self.connection_type = None 
@@ -92,6 +100,7 @@ class ViscaController:
                 self.sock.send(header + packet)
             else:
                 return False
+            self._log(packet)
             self.sent += 1
             return True
         except Exception as e:
@@ -100,6 +109,11 @@ class ViscaController:
                 # The link is gone: the next ensure_connected() reopens it.
                 self.connection_type = None
             return False
+
+    def _log(self, packet):
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds')
+        seq = f" seq {self.seq}" if self.connection_type == 'sony_udp' else ''
+        command_log.append(f"{now}{seq} {packet.hex(' ')}")
 
     def send_visca(self, payload):
         header = bytes([0x80 + self.address])
@@ -474,6 +488,8 @@ class Follower:
     second; both only ever hold the lock briefly."""
 
     REFRESH = 1.0  # seconds after which an unchanged drive is sent again
+    ZOOM_REFRESH = 0.25  # the same for a zoom in motion
+    ZOOM_GAP = 0.04  # seconds between a pan/tilt packet and the zoom after it
 
     def __init__(self):
         self.settings = follow.Settings()
@@ -492,7 +508,7 @@ class Follower:
         self.error = None
         self.drive = follow.Drive()
         self.last_pt = self.last_zoom = None
-        self.sent_at = 0.0
+        self.sent_at = self.zoom_sent_at = 0.0
         self.loop_running = False
 
     def load(self, data):
@@ -550,6 +566,20 @@ class Follower:
             elif not enabled:
                 self.disable()
             persist()
+
+    def start_configured(self):
+        """Connects a stream fixed by FACE_EVENTS_URL, as VISCA_HOST connects
+        the camera, and starts following when FOLLOW_AUTO_START is set."""
+        if not self.locked:
+            return
+        steps = [{'stream': True}]
+        if os.environ.get('FOLLOW_AUTO_START', '').lower() in ('1', 'true', 'yes'):
+            steps.append({'enabled': True})
+        for step in steps:
+            try:
+                self.apply(step)
+            except ValueError as e:
+                print(f"not started: {e}")
 
     def _start_stream(self):
         self.generation += 1
@@ -621,9 +651,10 @@ class Follower:
             if not ensure_connected()[0]:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
+            moved = False
             if pt != self.last_pt or due:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
-                self.last_pt, sent = pt, True
+                self.last_pt, self.sent_at, sent, moved = pt, now, True, True
             if self.settings.max_zoom < 0:
                 # With zoom off the camera's zoom is left alone, a zoom
                 # already in motion apart, which is stopped once. The drive
@@ -631,12 +662,15 @@ class Follower:
                 zoom = (0, 0)
                 send_zoom = self.last_zoom is not None and self.last_zoom[0] != 0
             else:
-                send_zoom = zoom != self.last_zoom or due
+                zoom_due = now - self.zoom_sent_at >= (self.ZOOM_REFRESH if zoom[0] else self.REFRESH)
+                send_zoom = zoom != self.last_zoom or zoom_due
             if send_zoom:
+                if moved:
+                    # Behind a pan/tilt packet at once, a zoom has gone unheeded.
+                    socketio.sleep(self.ZOOM_GAP)
                 ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[zoom[0]], zoom[1])
-                self.last_zoom, sent = zoom, True
+                self.last_zoom, self.zoom_sent_at, sent = zoom, now, True
             if sent:
-                self.sent_at = now
                 if ptz.sent == before:
                     raise OSError("nothing could be sent to the camera")
 
@@ -781,6 +815,15 @@ def auth_logout():
 @viewer
 def api_status():
     return jsonify(status())
+
+@app.route('/api/log')
+def api_log():
+    # Open to a process in the pod itself (kubectl exec, a debug container),
+    # which needs no sign-in to read what the pod already holds; anyone else
+    # signs in. The app is not behind a proxy fix, so remote_addr is the peer.
+    if request.remote_addr not in ('127.0.0.1', '::1') and auth is not None and auth.current() is None:
+        return deny(401, 'sign in at /auth/login')
+    return '\n'.join(command_log) + '\n', 200, {'Content-Type': 'text/plain; charset=utf-8'}
 
 @app.route('/api/connect', methods=['POST'])
 @operator
@@ -979,6 +1022,7 @@ if __name__ == '__main__':
     if configured_target() is not None:
         with lock:
             print(ensure_connected()[1])
+    follower.start_configured()
     socketio.run(app, host=os.environ.get('LISTEN_HOST', '0.0.0.0'),
                  port=int(os.environ.get('LISTEN_PORT', '5000')),
                  debug=os.environ.get('FLASK_DEBUG') == '1')

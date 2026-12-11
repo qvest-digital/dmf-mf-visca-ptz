@@ -119,6 +119,7 @@ without letting it be changed.
   `VISCA_INVERT_TILT` unset                  `true` or `false` fixes invert tilt; unset leaves it to the page, which locks it while connected
   `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
   `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
+  `FOLLOW_AUTO_START` unset                  `true` starts following at startup, with `FACE_EVENTS_URL` only
 
 ``` bash
 docker build -t visca-ptz .
@@ -153,9 +154,12 @@ and Stop (or gamepad A) ends it.
   Follow                 biggest   `biggest` face, or `all` faces kept in frame
   Shot size              medium    Field size from extreme close-up to extreme wide, as the height of a face in the picture
   Max pan / tilt / zoom  1 / 1 / 1 Highest VISCA speed used; the speed eases down towards the target
-  Wait before moving     1 s       An error has to last this long before the camera starts
-  Dead zone              6 %       Position error left alone; once moving it runs on until half of it
+  Wait before moving     1 s       An error has to last this long before the camera starts; not while another axis is already moving
+  Dead zone              5 %       Position error left alone; once moving it runs on until half of it
   Minimum confidence     0.6       Faces below it are ignored
+
+With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
+also starts following then; it is off unless set.
 
 The camera holds still when no face is seen or the stream is down. The API is
 `GET` and `POST /api/follow`.
@@ -165,6 +169,7 @@ The camera holds still when no face is seen or the stream is down. The API is
   Endpoint              Method   Body                              Result
   --------------------- -------- --------------------------------- -------------------------------
   `/api/status`         GET                                        target, configured, connected
+  `/api/log`            GET                                        the last 10000 commands sent to the camera, with time and sequence number; a caller inside the pod needs no sign-in
   `/api/connect`        POST                                       connects to the configured camera
   `/api/command`        POST     `{"cmd": "move_left", ...}`       same commands as the UI socket
   `/healthz`            GET                                        `ok`

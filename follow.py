@@ -38,6 +38,15 @@ ZOOM_TOLERANCE = 0.15
 # is used; below it the speed falls in proportion, so the camera eases in.
 PAN_FULL_SPEED_AT = 0.25
 ZOOM_FULL_SPEED_AT = 0.7
+# Seconds from a command to its effect showing in the error, besides the
+# detector's own latency: smoothing, the stream and the camera's reaction.
+LAG = 0.8
+# Weight of the newest sample in the measured closing rate of an error.
+CLOSING_SMOOTHING = 0.3
+# The highest an early stop may end a move, as a share of the dead zone. A
+# move ends below the error that starts one, or it would end where it can
+# start again at once, and the axis would stop and restart over and over.
+STOP_BELOW = 0.9
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 
@@ -53,7 +62,7 @@ class Settings:
         'max_tilt':       (int, 1, 20, 1),
         'max_zoom':       (int, -1, 7, 1),  # -1: zoom off
         'delay':          (float, 0.0, 10.0, 1.0),
-        'dead_zone':      (float, 1.0, 30.0, 6.0),
+        'dead_zone':      (float, 1.0, 30.0, 5.0),
         'min_confidence': (float, 0.1, 1.0, 0.6),
     }
 
@@ -154,7 +163,12 @@ def parse_detection(data, received):
         else:
             eye_y = y + EYE_IN_BOX * h
         faces.append(Face(f.get('id'), number(f['confidence']), x + w / 2, y + h / 2, eye_y, w, h))
-    return Detection(faces, data.get('latencyMs'), received)
+    latency = data.get('latencyMs')
+    if latency is not None:
+        latency = number(latency)
+        if latency < 0:
+            raise ValueError("latency is negative")
+    return Detection(faces, latency, received)
 
 
 def read_events(lines):
@@ -205,20 +219,31 @@ class Axis:
     def __init__(self):
         self.since = None
         self.moving = False
+        self.last = None      # (error size, time) of the previous update while moving
+        self.closing = 0.0    # smoothed rate at which the error shrinks, per second
 
     def reset(self):
-        self.since, self.moving = None, False
+        self.since, self.moving, self.last, self.closing = None, False, None, 0.0
 
-    def update(self, error, tolerance, delay, now):
+    def update(self, error, tolerance, delay, now, lag=0.0):
+        """lag is the seconds between the camera moving and the error showing
+        it. A camera that is closing in is already that far ahead of what the
+        error says, so the stop comes early by the distance it covers in that
+        time, never so early that the move ends where it began."""
         size = abs(error)
         if self.moving:
-            if size < tolerance / 2:
+            if self.last is not None and now > self.last[1]:
+                rate = (self.last[0] - size) / (now - self.last[1])
+                self.closing += CLOSING_SMOOTHING * (rate - self.closing)
+            self.last = (size, now)
+            if size < min(tolerance / 2 + max(0.0, self.closing) * lag, tolerance * STOP_BELOW):
                 self.reset()
         elif size > tolerance:
             if self.since is None:
                 self.since = now
             if now - self.since >= delay:
                 self.moving = True
+                self.last, self.closing = (size, now), 0.0
         else:
             self.since = None
         return self.moving
@@ -303,13 +328,19 @@ class Tracker:
         ex = x - 0.5
         ey = eye_y - SHOTS[s.shot][2]
         tolerance = s.dead_zone / 100
-        pan = self.pan.update(ex, tolerance, s.delay, now)
-        tilt = self.tilt.update(ey, tolerance, s.delay, now)
+        lag = LAG + (self.latency_ms or 0) / 1000
+        # The wait keeps a camera at rest from chasing a face that steps
+        # aside. With an axis already moving the camera follows, and the
+        # others do not wait again: zooming shifts the picture, and a pan
+        # that waited a second each time would only nudge in between.
+        delay = 0.0 if any(a.moving for a in (self.pan, self.tilt, self.zoom)) else s.delay
+        pan = self.pan.update(ex, tolerance, delay, now, lag)
+        tilt = self.tilt.update(ey, tolerance, delay, now, lag)
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
         else:
-            zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now)
+            zoom = self.zoom.update(size, ZOOM_TOLERANCE, delay, now, lag)
 
         def speed(error, top, full):
             return max(1, math.ceil(top * min(1.0, abs(error) / full)))
