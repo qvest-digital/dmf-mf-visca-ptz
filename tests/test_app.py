@@ -254,6 +254,11 @@ class AutomaticPanelLayout(unittest.TestCase):
         self.assertRegex(page, r'(?s)\n        select \{[^}]*appearance: none;[^}]*padding-right: 40px;')
         self.assertNotRegex(page, r'<select[^>]*padding: 5px;')
 
+    def test_the_stream_row_stacks_on_a_narrow_screen(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('class="auto-row stream"', page)
+        self.assertRegex(page, r'(?s)@media \(max-width: 600px\) \{\s*\.auto-row\.stream \{ flex-wrap: wrap; \}\s*\.auto-row\.stream #auto-url \{ flex: 1 1 100%; \}')
+
     def test_the_preview_has_the_pixels_the_screen_shows_for_it(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         self.assertIn('c.clientWidth * ratio', page)
