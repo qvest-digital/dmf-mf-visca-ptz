@@ -64,7 +64,7 @@ class ViscaController:
         # The camera is not meant to move while live: start slow.
         self.pan_speed = from_percent(10, PAN_MAX)
         self.tilt_speed = from_percent(10, TILT_MAX)
-        self.zoom_speed = 0x04 
+        self.zoom_speed = 0x03
         # A camera mounted upside down or mirrored moves against the picture;
         # these turn pan and tilt around for every caller.
         self.invert_pan = False
@@ -314,7 +314,7 @@ store = Store(os.environ.get('SETTINGS_FILE') or os.path.join(os.path.dirname(os
 saved = store.load()
 # The page's raw values for the manual controls, the connection it last used
 # and the camera's own quirks.
-manual = {'pan_speed': 50, 'tilt_speed': 50, 'zoom_speed': 4, 'ir_disable': False}
+manual = {'pan_speed': 10, 'tilt_speed': 10, 'zoom_speed': 3, 'ir_disable': False}
 manual.update({k: v for k, v in (saved.get('manual') or {}).items() if k in manual})
 connection = {'mode': 'tcp', 'ip': '192.168.1.28', 'port': '5678', 'com': 'COM3', 'baud': '9600'}
 connection.update({k: str(v) for k, v in (saved.get('connection') or {}).items() if k in connection})

@@ -1,5 +1,8 @@
 import os
 import socket
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import app
@@ -242,6 +245,28 @@ class PageFields(unittest.TestCase):
         key = page[page.index('id="auto-key"') - 60:page.index('id="auto-key"') + 220]
         self.assertIn('class="masked"', key)
         self.assertIn('data-1p-ignore', key)
+
+
+class DefaultSpeeds(unittest.TestCase):
+    def test_a_start_without_a_settings_file_uses_ten_percent_and_zoom_three(self):
+        # Startup applies the saved or default values to the controller, so a
+        # fresh process is the thing to look at.
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, SETTINGS_FILE=os.path.join(folder, 'none.json'))
+            for name in ('VISCA_HOST', 'FACE_EVENTS_URL', 'OIDC_ISSUER'):
+                env.pop(name, None)
+            out = subprocess.run(
+                [sys.executable, '-c',
+                 'import app; m = app.manual; p = app.ptz; '
+                 'print(m["pan_speed"], m["tilt_speed"], m["zoom_speed"], p.pan_speed, p.tilt_speed, p.zoom_speed)'],
+                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                env=env, capture_output=True, text=True, timeout=60, check=True).stdout
+        self.assertEqual(out.split()[-6:], ['10', '10', '3', '3', '2', '3'])
+
+    def test_the_page_offers_the_same_defaults(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        for slider, value in (('speed-pan', 10), ('speed-tilt', 10), ('speed-zoom', 3)):
+            self.assertRegex(page, rf'value="{value}" id="{slider}"')
 
 
 if __name__ == '__main__':
