@@ -252,6 +252,7 @@ class CameraReplies(unittest.TestCase):
         self.assertEqual(app.describe_reply(self.reply(9, bytes.fromhex('906103ff'))), (9, 'error command buffer full, socket 1', True))
         self.assertEqual(app.describe_reply(self.reply(1, b'\x01', kind=b'\x02\x01')), (1, 'control ack', False))
         self.assertTrue(app.describe_reply(b'\x01')[2])
+        self.assertTrue(app.describe_reply(self.reply(3, b'\x90'))[2], 'one payload byte is no reply')
 
     def test_a_camera_error_is_logged_with_the_sequence_number_of_the_command(self):
         camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

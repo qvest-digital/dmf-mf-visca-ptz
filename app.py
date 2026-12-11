@@ -67,6 +67,8 @@ def describe_reply(datagram):
         return seq, 'control ack', False
     if kind != b'\x01\x11':
         return seq, f"unexpected {datagram.hex(' ')}", True
+    if len(payload) < 2:
+        return seq, f"short payload {datagram.hex(' ')}", True
     code = payload[1] >> 4
     socket_no = payload[1] & 0x0F
     if code == 4:
@@ -207,7 +209,9 @@ class ViscaController:
         while self.sock is sock:
             try:
                 datagram = sock.recv(1500)
-            except BlockingIOError:
+            except (BlockingIOError, ConnectionRefusedError):
+                # Nothing to read yet; or an ICMP refusal from a camera that
+                # is rebooting, which the next send or read may no longer see.
                 socketio.sleep(0.05)
                 continue
             except OSError:
