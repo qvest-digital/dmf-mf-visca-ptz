@@ -51,6 +51,34 @@ def from_percent(percent, top):
     return max(1, math.ceil(percent * top / 100))
 
 
+REPLY_ERRORS = {0x01: 'message length', 0x02: 'syntax', 0x03: 'command buffer full',
+                0x04: 'cancelled', 0x05: 'no socket', 0x41: 'not executable'}
+# Every command and reply is logged with VISCA_LOG_REPLIES set; errors always.
+LOG_ALL = os.environ.get('VISCA_LOG_REPLIES', '').lower() in ('1', 'true', 'yes')
+
+
+def describe_reply(datagram):
+    """(sequence number, text, is_error) for a datagram from a Sony camera."""
+    if len(datagram) < 9:
+        return None, f"short datagram {datagram.hex(' ')}", True
+    seq = int.from_bytes(datagram[4:8], 'big')
+    kind, payload = datagram[:2], datagram[8:]
+    if kind == b'\x02\x01':
+        return seq, 'control ack', False
+    if kind != b'\x01\x11':
+        return seq, f"unexpected {datagram.hex(' ')}", True
+    code = payload[1] >> 4
+    socket_no = payload[1] & 0x0F
+    if code == 4:
+        return seq, f"ack, socket {socket_no}", False
+    if code == 5:
+        return seq, f"completion, socket {socket_no}", False
+    if code == 6:
+        error = payload[2] if len(payload) > 2 else None
+        return seq, f"error {REPLY_ERRORS.get(error, payload.hex(' '))}, socket {socket_no}", True
+    return seq, f"unexpected {datagram.hex(' ')}", True
+
+
 class ViscaController:
     def __init__(self):
         self.connection_type = None 
@@ -90,6 +118,8 @@ class ViscaController:
                 self.seq = (self.seq + 1) & 0xFFFFFFFF
                 header = b'\x01\x00' + len(packet).to_bytes(2, 'big') + self.seq.to_bytes(4, 'big')
                 self.sock.send(header + packet)
+                if LOG_ALL:
+                    print(f"TX seq {self.seq}: {packet.hex(' ')}")
             else:
                 return False
             self.sent += 1
@@ -152,8 +182,8 @@ class ViscaController:
             if self.sock: self.sock.close()
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             # The camera answers on UDP 52381 whatever the sender's source
-            # port. Nothing here reads the answers; binding there keeps them
-            # from being refused with ICMP where they do arrive.
+            # port: binding there is how the answers arrive, to be logged by
+            # _listen.
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(('0.0.0.0', int(local_port)))
             # Resolves the host once rather than on every packet.
@@ -164,9 +194,27 @@ class ViscaController:
             self.sock.send(b'\x02\x00\x00\x01\x00\x00\x00\x00\x01')
             self.connection_type = 'sony_udp'
             self.target = {'mode': 'sony_udp', 'ip': ip, 'port': int(port)}
+            self.sock.setblocking(False)
+            socketio.start_background_task(self._listen, self.sock)
             return True, f"Connected Sony VISCA over IP: {ip}:{port}"
         except Exception as e:
             return False, str(e)
+
+    def _listen(self, sock):
+        """Logs what the camera answers on sock until it is replaced. Polls
+        rather than blocks: a read parked on a socket that is closed under
+        it would still hold the descriptor when the next socket reuses it."""
+        while self.sock is sock:
+            try:
+                datagram = sock.recv(1500)
+            except BlockingIOError:
+                socketio.sleep(0.05)
+                continue
+            except OSError:
+                return
+            seq, text, is_error = describe_reply(datagram)
+            if is_error or LOG_ALL:
+                print(f"RX seq {seq}: {text}")
 
     def connect_tcp(self, ip, port=5678):
         self._reset()

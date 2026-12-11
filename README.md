@@ -119,6 +119,7 @@ without letting it be changed.
   `VISCA_INVERT_TILT` unset                  `true` or `false` fixes invert tilt; unset leaves it to the page, which locks it while connected
   `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
   `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
+  `VISCA_LOG_REPLIES` unset                  `1` logs every command sent and every camera reply (Sony UDP); camera errors are logged either way
 
 ``` bash
 docker build -t visca-ptz .

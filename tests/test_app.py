@@ -1,6 +1,8 @@
 import os
 import socket
+import time
 import unittest
+from unittest import mock
 
 import app
 app.store.path = None  # the tests keep no settings file
@@ -237,3 +239,39 @@ class Unbound(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CameraReplies(unittest.TestCase):
+    def reply(self, seq, payload, kind=b'\x01\x11'):
+        return kind + len(payload).to_bytes(2, 'big') + seq.to_bytes(4, 'big') + payload
+
+    def test_replies_are_told_apart(self):
+        self.assertEqual(app.describe_reply(self.reply(7, bytes.fromhex('9041ff'))), (7, 'ack, socket 1', False))
+        self.assertEqual(app.describe_reply(self.reply(7, bytes.fromhex('9052ff'))), (7, 'completion, socket 2', False))
+        self.assertEqual(app.describe_reply(self.reply(8, bytes.fromhex('906002ff'))), (8, 'error syntax, socket 0', True))
+        self.assertEqual(app.describe_reply(self.reply(9, bytes.fromhex('906103ff'))), (9, 'error command buffer full, socket 1', True))
+        self.assertEqual(app.describe_reply(self.reply(1, b'\x01', kind=b'\x02\x01')), (1, 'control ack', False))
+        self.assertTrue(app.describe_reply(b'\x01')[2])
+
+    def test_a_camera_error_is_logged_with_the_sequence_number_of_the_command(self):
+        camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        camera.bind(('127.0.0.1', 0))
+        camera.settimeout(1)
+        self.addCleanup(camera.close)
+        ptz = app.ViscaController()
+        self.addCleanup(lambda: ptz.sock and ptz.sock.close())
+        with mock.patch('builtins.print') as log:
+            ptz.connect_sony_udp('127.0.0.1', camera.getsockname()[1], 0)
+            camera.recv(64)
+            ptz.zoom('tele', 1)
+            data, source = camera.recvfrom(64)
+            seq = int.from_bytes(data[4:8], 'big')
+            camera.sendto(self.reply(seq, bytes.fromhex('9041ff')), source)
+            camera.sendto(self.reply(seq, bytes.fromhex('906003ff')), source)
+            for _ in range(50):
+                if any('RX' in str(c) for c in log.call_args_list):
+                    break
+                time.sleep(0.05)
+        lines = [c.args[0] for c in log.call_args_list]
+        self.assertIn(f"RX seq {seq}: error command buffer full, socket 0", lines)
+        self.assertFalse(any('ack' in line for line in lines), 'acks are logged only on request')
