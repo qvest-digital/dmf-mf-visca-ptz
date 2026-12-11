@@ -817,8 +817,12 @@ def api_status():
     return jsonify(status())
 
 @app.route('/api/log')
-@viewer
 def api_log():
+    # Open to a process in the pod itself (kubectl exec, a debug container),
+    # which needs no sign-in to read what the pod already holds; anyone else
+    # signs in. The app is not behind a proxy fix, so remote_addr is the peer.
+    if request.remote_addr not in ('127.0.0.1', '::1') and auth is not None and auth.current() is None:
+        return deny(401, 'sign in at /auth/login')
     return '\n'.join(command_log) + '\n', 200, {'Content-Type': 'text/plain; charset=utf-8'}
 
 @app.route('/api/connect', methods=['POST'])

@@ -1,6 +1,7 @@
 import os
 import socket
 import unittest
+from unittest import mock
 
 import app
 app.store.path = None  # the tests keep no settings file
@@ -279,3 +280,12 @@ class CommandLog(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.mimetype, 'text/plain')
         self.assertIn('81 01 04 07 21 ff', r.get_data(as_text=True))
+
+    def test_a_caller_outside_the_pod_has_to_sign_in_and_one_inside_does_not(self):
+        class Signin:
+            def current(self):
+                return None
+        with mock.patch.object(app, 'auth', Signin()):
+            client = app.app.test_client()
+            self.assertEqual(client.get('/api/log', environ_overrides={'REMOTE_ADDR': '10.1.2.3'}).status_code, 401)
+            self.assertEqual(client.get('/api/log', environ_overrides={'REMOTE_ADDR': '127.0.0.1'}).status_code, 200)
