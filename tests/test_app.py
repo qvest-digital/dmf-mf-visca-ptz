@@ -244,5 +244,16 @@ class PageFields(unittest.TestCase):
         self.assertIn('data-1p-ignore', key)
 
 
+class DefaultSpeeds(unittest.TestCase):
+    def test_the_camera_starts_at_ten_percent_pan_and_tilt_and_zoom_speed_three(self):
+        ptz = app.ViscaController()
+        self.assertEqual((ptz.pan_speed, ptz.tilt_speed, ptz.zoom_speed), (3, 2, 3))
+
+    def test_the_page_offers_the_same_defaults(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        for slider, value in (('speed-pan', 10), ('speed-tilt', 10), ('speed-zoom', 3)):
+            self.assertRegex(page, rf'value="{value}" id="{slider}"')
+
+
 if __name__ == '__main__':
     unittest.main()
