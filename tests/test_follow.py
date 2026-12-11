@@ -165,7 +165,7 @@ class TrackerTest(unittest.TestCase):
     @unittest.mock.patch.object(follow, 'MAX_LEAD', 0)
     def test_movement_continues_until_inside_half_the_dead_zone(self):
         self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
-        # 3 % off is inside the 6 % dead zone, but not inside half of it.
+        # 3 % off is inside the 5 % dead zone, but not inside half of it.
         drive, state, _ = self.run_for([face(1, 0.53 + 0.0, 0.5, 0.18, eye=0.38)], 5, 0.3)
         self.assertEqual(state, 'moving')
         drive, state, _ = self.run_for([face(1, 0.51, 0.5, 0.18, eye=0.38)], 6, 2)

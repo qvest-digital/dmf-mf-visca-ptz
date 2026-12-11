@@ -61,7 +61,7 @@ class Settings:
         'max_tilt':       (int, 1, 20, 1),
         'max_zoom':       (int, -1, 7, 1),  # -1: zoom off
         'delay':          (float, 0.0, 10.0, 1.0),
-        'dead_zone':      (float, 1.0, 30.0, 6.0),
+        'dead_zone':      (float, 1.0, 30.0, 5.0),
         'min_confidence': (float, 0.1, 1.0, 0.6),
     }
 
