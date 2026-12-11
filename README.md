@@ -119,6 +119,7 @@ without letting it be changed.
   `VISCA_INVERT_TILT` unset                  `true` or `false` fixes invert tilt; unset leaves it to the page, which locks it while connected
   `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
   `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
+  `FOLLOW_AUTO_START` unset                  `true` starts following at startup, with `FACE_EVENTS_URL` only
   `VISCA_LOG_REPLIES` unset                  `1` logs every command sent and every camera reply (Sony UDP); camera errors are logged either way
 
 ``` bash
@@ -157,6 +158,9 @@ and Stop (or gamepad A) ends it.
   Wait before moving     1 s       An error has to last this long before the camera starts
   Dead zone              6 %       Position error left alone; once moving it runs on until half of it
   Minimum confidence     0.6       Faces below it are ignored
+
+With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
+also starts following then; it is off unless set.
 
 The camera holds still when no face is seen or the stream is down. The API is
 `GET` and `POST /api/follow`.

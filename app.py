@@ -603,6 +603,20 @@ class Follower:
                 self.disable()
             persist()
 
+    def start_configured(self):
+        """Connects a stream fixed by FACE_EVENTS_URL, as VISCA_HOST connects
+        the camera, and starts following when FOLLOW_AUTO_START is set."""
+        if not self.locked:
+            return
+        steps = [{'stream': True}]
+        if os.environ.get('FOLLOW_AUTO_START', '').lower() in ('1', 'true', 'yes'):
+            steps.append({'enabled': True})
+        for step in steps:
+            try:
+                self.apply(step)
+            except ValueError as e:
+                print(f"not started: {e}")
+
     def _start_stream(self):
         self.generation += 1
         self.stream_on = True
@@ -1025,6 +1039,7 @@ if __name__ == '__main__':
     if configured_target() is not None:
         with lock:
             print(ensure_connected()[1])
+    follower.start_configured()
     socketio.run(app, host=os.environ.get('LISTEN_HOST', '0.0.0.0'),
                  port=int(os.environ.get('LISTEN_PORT', '5000')),
                  debug=os.environ.get('FLASK_DEBUG') == '1')

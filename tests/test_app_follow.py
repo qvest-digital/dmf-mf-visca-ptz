@@ -90,6 +90,23 @@ class FollowingTheCamera(unittest.TestCase):
             self.f.tick(now)
         self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 3)
 
+    def test_a_fixed_stream_connects_at_startup_and_follows_only_when_asked(self):
+        self.f.url, self.f.locked, self.f.stream_on, self.f.enabled = 'http://127.0.0.1:1/events', True, False, False
+        self.addCleanup(self.f._stop_stream)
+        os.environ.pop('FOLLOW_AUTO_START', None)
+        self.f.start_configured()
+        self.assertTrue(self.f.stream_on)
+        self.assertFalse(self.f.enabled)
+        os.environ['FOLLOW_AUTO_START'] = 'true'
+        self.f.start_configured()
+        self.assertTrue(self.f.enabled)
+
+    def test_a_stream_set_on_the_page_is_not_connected_at_startup(self):
+        self.f.url, self.f.stream_on = 'http://127.0.0.1:1/events', False
+        os.environ['FOLLOW_AUTO_START'] = 'true'
+        self.f.start_configured()
+        self.assertFalse(self.f.stream_on)
+
     def test_the_cameras_inversion_turns_the_direction_around(self):
         app.ptz.invert_pan = True
         for now in (0.0, 1.2):
