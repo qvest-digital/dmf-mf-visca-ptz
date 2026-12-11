@@ -178,7 +178,7 @@ class TrackerTest(unittest.TestCase):
         self.s.update({'shot': 'close_up'})
         self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
 
-    @unittest.mock.patch.object(follow, 'MAX_LEAD', 0)
+    @unittest.mock.patch.object(follow, 'STOP_BELOW', 0.5)
     def test_movement_continues_until_inside_half_the_dead_zone(self):
         self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
         # 3 % off is inside the 5 % dead zone, but not inside half of it.
@@ -347,6 +347,30 @@ class EarlyStop(unittest.TestCase):
         axis = follow.Axis()
         axis.update(0.07, 0.06, 0.0, 0.0, 5.0)
         self.assertTrue(axis.update(0.07, 0.06, 0.0, 0.1, 5.0))
+
+    def test_a_move_never_ends_at_an_error_that_starts_one(self):
+        # With a far too long lag the stop is as early as it gets; the error
+        # it ends at must still be one the axis would leave alone.
+        axis = follow.Axis()
+        error, now = 0.5, 0.0
+        axis.update(error, 0.15, 0.0, now, 30.0)
+        while axis.update(error, 0.15, 0.0, now, 30.0):
+            now += 0.1
+            error -= 0.05
+        self.assertLessEqual(error, 0.15)
+
+    def test_zoom_and_pan_are_chased_apart_without_stopping_each_other(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_pan': 10, 'max_zoom': 4})
+        t = Tracker(s)
+        for k in range(40):
+            now = k * 0.1
+            # The face closes in on both targets, never crossing either.
+            x, h = 0.8 - 0.005 * k, 0.05 + 0.002 * k
+            t.observe(Detection([face(1, x, 0.4, h, eye=0.38)], 16, now))
+            drive = t.step(now)[0]
+            if k > 2:
+                self.assertEqual((drive.pan, drive.zoom), (1, 1), f"tick {k}")
 
     def test_the_detector_latency_is_part_of_the_lag(self):
         s = Settings()

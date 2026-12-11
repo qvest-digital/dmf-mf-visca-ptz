@@ -43,9 +43,10 @@ ZOOM_FULL_SPEED_AT = 0.7
 LAG = 0.8
 # Weight of the newest sample in the measured closing rate of an error.
 CLOSING_SMOOTHING = 0.3
-# The most an early stop may take off the dead zone, as a share of it, so a
-# move that just passed the dead zone still runs at least one step.
-MAX_LEAD = 1.5
+# The highest an early stop may end a move, as a share of the dead zone. A
+# move ends below the error that starts one, or it would end where it can
+# start again at once, and the axis would stop and restart over and over.
+STOP_BELOW = 0.9
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 
@@ -230,8 +231,7 @@ class Axis:
                 rate = (self.last[0] - size) / (now - self.last[1])
                 self.closing += CLOSING_SMOOTHING * (rate - self.closing)
             self.last = (size, now)
-            lead = min(max(0.0, self.closing) * lag, tolerance * MAX_LEAD)
-            if size < tolerance / 2 + lead:
+            if size < min(tolerance / 2 + max(0.0, self.closing) * lag, tolerance * STOP_BELOW):
                 self.reset()
         elif size > tolerance:
             if self.since is None:
