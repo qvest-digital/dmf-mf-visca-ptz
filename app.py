@@ -526,6 +526,8 @@ class Follower:
     second; both only ever hold the lock briefly."""
 
     REFRESH = 1.0  # seconds after which an unchanged drive is sent again
+    ZOOM_REFRESH = 0.25  # the same for a zoom in motion
+    ZOOM_GAP = 0.04  # seconds between a pan/tilt packet and the zoom after it
 
     def __init__(self):
         self.settings = follow.Settings()
@@ -544,7 +546,7 @@ class Follower:
         self.error = None
         self.drive = follow.Drive()
         self.last_pt = self.last_zoom = None
-        self.sent_at = 0.0
+        self.sent_at = self.zoom_sent_at = 0.0
         self.loop_running = False
 
     def load(self, data):
@@ -687,16 +689,18 @@ class Follower:
             if not ensure_connected()[0]:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
+            moved = False
             if pt != self.last_pt or due:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
-                self.last_pt, sent = pt, True
-            # A zoom in motion runs until it is stopped, and a camera may
-            # restart its ramp on a repeated command: only a stop is refreshed.
-            if zoom != self.last_zoom or (due and drive.zoom == 0):
+                self.last_pt, self.sent_at, sent, moved = pt, now, True, True
+            zoom_due = now - self.zoom_sent_at >= (self.ZOOM_REFRESH if drive.zoom else self.REFRESH)
+            if zoom != self.last_zoom or zoom_due:
+                if moved:
+                    # Behind a pan/tilt packet at once, a zoom has gone unheeded.
+                    socketio.sleep(self.ZOOM_GAP)
                 ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[drive.zoom], drive.zoom_speed)
-                self.last_zoom, sent = zoom, True
+                self.last_zoom, self.zoom_sent_at, sent = zoom, now, True
             if sent:
-                self.sent_at = now
                 if ptz.sent == before:
                     raise OSError("nothing could be sent to the camera")
 

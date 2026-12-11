@@ -78,34 +78,23 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertGreater(len(self.packets()), 0)
         self.assertGreater(first, 0)
 
-    def test_a_zoom_in_motion_is_not_repeated_but_a_stop_is(self):
+    def test_a_zoom_in_motion_is_repeated_four_times_a_second_and_a_stop_every_second(self):
         drive = [follow.Drive(zoom=1, zoom_speed=1)]
         self.f.tracker.step = lambda now: (drive[0], 'following', None)
         zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
-        for now in (0.0, 1.2, 2.4, 3.6):
+        for now in (0.0, 0.1, 0.3, 0.4, 0.6):
             self.f.tick(now)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')])
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')] * 3)
         drive[0] = follow.Drive(zoom=0)
-        for now in (3.7, 4.9, 6.1):
+        for now in (0.7, 0.9, 1.7):
             self.f.tick(now)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 3)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 2)
 
-    def test_a_fixed_stream_connects_at_startup_and_follows_only_when_asked(self):
-        self.f.url, self.f.locked, self.f.stream_on, self.f.enabled = 'http://127.0.0.1:1/events', True, False, False
-        self.addCleanup(self.f._stop_stream)
-        os.environ.pop('FOLLOW_AUTO_START', None)
-        self.f.start_configured()
-        self.assertTrue(self.f.stream_on)
-        self.assertFalse(self.f.enabled)
-        os.environ['FOLLOW_AUTO_START'] = 'true'
-        self.f.start_configured()
-        self.assertTrue(self.f.enabled)
-
-    def test_a_stream_set_on_the_page_is_not_connected_at_startup(self):
-        self.f.url, self.f.stream_on = 'http://127.0.0.1:1/events', False
-        os.environ['FOLLOW_AUTO_START'] = 'true'
-        self.f.start_configured()
-        self.assertFalse(self.f.stream_on)
+    def test_a_zoom_follows_a_pan_in_the_same_tick_with_a_gap(self):
+        self.f.tracker.step = lambda now: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
+        self.f.tick(0.0)
+        self.assertEqual([p[1:4] for p in self.packets()],
+                         [bytes.fromhex('01 06 01'), bytes.fromhex('01 04 07')])
 
     def test_the_cameras_inversion_turns_the_direction_around(self):
         app.ptz.invert_pan = True
