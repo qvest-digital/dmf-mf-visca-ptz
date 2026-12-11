@@ -235,5 +235,14 @@ class Unbound(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
 
 
+class PageFields(unittest.TestCase):
+    def test_no_field_is_a_password_field_so_the_password_manager_stays_out(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertNotIn('type="password"', page)
+        key = page[page.index('id="auto-key"') - 60:page.index('id="auto-key"') + 220]
+        self.assertIn('class="masked"', key)
+        self.assertIn('data-1p-ignore', key)
+
+
 if __name__ == '__main__':
     unittest.main()
