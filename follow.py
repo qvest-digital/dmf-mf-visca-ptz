@@ -51,7 +51,7 @@ class Settings:
         # while it is live, so more speed is a deliberate choice.
         'max_pan':        (int, 1, 24, 1),
         'max_tilt':       (int, 1, 20, 1),
-        'max_zoom':       (int, 0, 7, 1),
+        'max_zoom':       (int, -1, 7, 1),  # -1: zoom off
         'delay':          (float, 0.0, 10.0, 1.0),
         'dead_zone':      (float, 1.0, 30.0, 6.0),
         'min_confidence': (float, 0.1, 1.0, 0.6),
@@ -305,7 +305,11 @@ class Tracker:
         tolerance = s.dead_zone / 100
         pan = self.pan.update(ex, tolerance, s.delay, now)
         tilt = self.tilt.update(ey, tolerance, s.delay, now)
-        zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now)
+        if s.max_zoom < 0:
+            self.zoom.reset()
+            zoom = False
+        else:
+            zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now)
 
         def speed(error, top, full):
             return max(1, math.ceil(top * min(1.0, abs(error) / full)))
@@ -319,7 +323,7 @@ class Tracker:
             drive.tilt_speed = min(s.max_tilt, speed(ey, s.max_tilt, PAN_FULL_SPEED_AT))
         if zoom:
             drive.zoom = 1 if size > 0 else -1
-            drive.zoom_speed = 0 if s.max_zoom == 0 else min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
+            drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
         drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed)
         if pan or tilt or zoom:
             return drive, 'moving', None

@@ -141,6 +141,15 @@ class TrackerTest(unittest.TestCase):
         drive, _, _ = self.run_for([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
         self.assertEqual(drive.tilt, 1)
 
+    def test_zoom_speed_zero_still_zooms_and_off_does_not(self):
+        small = [face(1, 0.5, 0.4, 0.05, eye=0.38)]
+        self.s.update({'max_zoom': 0})
+        drive = self.run_for(small, 0, 1.5)[0]
+        self.assertEqual((drive.zoom, drive.zoom_speed), (1, 0))
+        self.s.update({'max_zoom': -1})
+        self.assertEqual(self.run_for(small, 10, 1.5)[0].zoom, 0)
+        self.assertRaises(ValueError, self.s.update, {'max_zoom': -2})
+
     def test_a_small_face_zooms_in_and_a_big_one_out(self):
         self.assertEqual(self.run_for([face(1, 0.5, 0.4, 0.05, eye=0.38)], 0, 1.5)[0].zoom, 1)
         self.assertEqual(Tracker(self.s) and self.run_for([face(1, 0.5, 0.4, 0.5, eye=0.38)], 10, 1.5)[0].zoom, -1)
