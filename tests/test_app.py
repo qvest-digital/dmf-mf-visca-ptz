@@ -1,8 +1,6 @@
 import os
 import socket
-import time
 import unittest
-from unittest import mock
 
 import app
 app.store.path = None  # the tests keep no settings file
@@ -250,38 +248,34 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class CameraReplies(unittest.TestCase):
-    def reply(self, seq, payload, kind=b'\x01\x11'):
-        return kind + len(payload).to_bytes(2, 'big') + seq.to_bytes(4, 'big') + payload
+class CommandLog(unittest.TestCase):
+    def setUp(self):
+        app.command_log.clear()
+        self.camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.camera.bind(('127.0.0.1', 0))
+        self.addCleanup(self.camera.close)
+        self.ptz = app.ViscaController()
+        self.addCleanup(lambda: self.ptz.sock and self.ptz.sock.close())
+        self.ptz.connect_sony_udp('127.0.0.1', self.camera.getsockname()[1], 0)
 
-    def test_replies_are_told_apart(self):
-        self.assertEqual(app.describe_reply(self.reply(7, bytes.fromhex('9041ff'))), (7, 'ack, socket 1', False))
-        self.assertEqual(app.describe_reply(self.reply(7, bytes.fromhex('9052ff'))), (7, 'completion, socket 2', False))
-        self.assertEqual(app.describe_reply(self.reply(8, bytes.fromhex('906002ff'))), (8, 'error syntax, socket 0', True))
-        self.assertEqual(app.describe_reply(self.reply(9, bytes.fromhex('906103ff'))), (9, 'error command buffer full, socket 1', True))
-        self.assertEqual(app.describe_reply(self.reply(1, b'\x01', kind=b'\x02\x01')), (1, 'control ack', False))
-        self.assertTrue(app.describe_reply(b'\x01')[2])
-        self.assertTrue(app.describe_reply(self.reply(3, b'\x90'))[2], 'one payload byte is no reply')
+    def test_every_command_is_logged_with_time_and_sequence_number(self):
+        self.ptz.zoom('tele', 1)
+        self.ptz.zoom('stop', 0)
+        first, second = app.command_log
+        stamp, seq, number, packet = first.split(' ', 3)
+        self.assertRegex(stamp, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$')
+        self.assertEqual((seq, number, packet), ('seq', '1', '81 01 04 07 21 ff'))
+        self.assertTrue(second.endswith('seq 2 81 01 04 07 00 ff'))
 
-    def test_a_camera_error_is_logged_with_the_sequence_number_of_the_command(self):
-        camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        camera.bind(('127.0.0.1', 0))
-        camera.settimeout(1)
-        self.addCleanup(camera.close)
-        ptz = app.ViscaController()
-        self.addCleanup(lambda: ptz.sock and ptz.sock.close())
-        with mock.patch('builtins.print') as log:
-            ptz.connect_sony_udp('127.0.0.1', camera.getsockname()[1], 0)
-            camera.recv(64)
-            ptz.zoom('tele', 1)
-            data, source = camera.recvfrom(64)
-            seq = int.from_bytes(data[4:8], 'big')
-            camera.sendto(self.reply(seq, bytes.fromhex('9041ff')), source)
-            camera.sendto(self.reply(seq, bytes.fromhex('906003ff')), source)
-            for _ in range(50):
-                if any('RX' in str(c) for c in log.call_args_list):
-                    break
-                time.sleep(0.05)
-        lines = [c.args[0] for c in log.call_args_list]
-        self.assertIn(f"RX seq {seq}: error command buffer full, socket 0", lines)
-        self.assertFalse(any('ack' in line for line in lines), 'acks are logged only on request')
+    def test_the_log_keeps_only_the_newest_lines(self):
+        for _ in range(app.LOG_LINES + 5):
+            self.ptz.zoom('stop', 0)
+        self.assertEqual(len(app.command_log), app.LOG_LINES)
+        self.assertTrue(app.command_log[-1].split(' ')[2] == str(app.LOG_LINES + 5))
+
+    def test_the_log_is_served_as_text(self):
+        self.ptz.zoom('tele', 1)
+        r = app.app.test_client().get('/api/log')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, 'text/plain')
+        self.assertIn('81 01 04 07 21 ff', r.get_data(as_text=True))

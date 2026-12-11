@@ -120,7 +120,6 @@ without letting it be changed.
   `FACE_EVENTS_URL`   unset                  Fixes the face stream of Automatic mode; unset leaves the UI free
   `FACE_EVENTS_KEY`   unset                  Bearer key for that stream, with `FACE_EVENTS_URL` only
   `FOLLOW_AUTO_START` unset                  `true` starts following at startup, with `FACE_EVENTS_URL` only
-  `VISCA_LOG_REPLIES` unset                  `1` logs every command sent and every camera reply (Sony UDP); camera errors are logged either way
 
 ``` bash
 docker build -t visca-ptz .
@@ -170,6 +169,7 @@ The camera holds still when no face is seen or the stream is down. The API is
   Endpoint              Method   Body                              Result
   --------------------- -------- --------------------------------- -------------------------------
   `/api/status`         GET                                        target, configured, connected
+  `/api/log`            GET                                        the last 10000 commands sent to the camera, with time and sequence number
   `/api/connect`        POST                                       connects to the configured camera
   `/api/command`        POST     `{"cmd": "move_left", ...}`       same commands as the UI socket
   `/healthz`            GET                                        `ok`
