@@ -113,6 +113,15 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual([p[1:4] for p in self.packets()],
                          [bytes.fromhex('01 06 01'), bytes.fromhex('01 04 07')])
 
+    def test_a_drive_that_predates_switching_zoom_off_is_sent_as_a_stop(self):
+        drive = follow.Drive(zoom=1, zoom_speed=1)
+        self.f.tracker.step = lambda now: (drive, 'following', None)
+        self.f.tick(0.0)
+        self.f.settings.update({'max_zoom': -1})
+        self.f.tick(0.1)
+        zoom = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        self.assertEqual(zoom, [bytes.fromhex('8101 0407 21 ff'), bytes.fromhex('8101 0407 00 ff')])
+
     def test_the_cameras_inversion_turns_the_direction_around(self):
         app.ptz.invert_pan = True
         for now in (0.0, 1.2):

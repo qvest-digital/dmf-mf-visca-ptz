@@ -535,6 +535,8 @@
             border-style: solid;
             border-width: 1px 0 0 0;
         }
+            /* Masked like a password but not one: a password field brings up the browser's password manager. */
+        input.masked { -webkit-text-security: disc; }
     </style>
 </head>
 
@@ -743,10 +745,10 @@
             <div>
                 <div class="auto-label">Face stream (events of the face detector)</div>
                 <div class="auto-row">
-                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events" oninput="this.dataset.edited = '1'">
+                    <input type="text" id="auto-url" placeholder="http://localhost:8081/events" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" oninput="this.dataset.edited = '1'">
                 </div>
                 <div class="auto-row">
-                    <input type="password" id="auto-key" placeholder="Key (optional)" autocomplete="off">
+                    <input type="text" class="masked" id="auto-key" placeholder="Key (optional)" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" spellcheck="false">
                     <button class="primary" id="auto-connect" onclick="toggleStream()">Connect</button>
                 </div>
                 <div class="auto-row">
