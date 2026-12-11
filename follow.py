@@ -40,12 +40,12 @@ PAN_FULL_SPEED_AT = 0.25
 ZOOM_FULL_SPEED_AT = 0.7
 # Seconds from a command to its effect showing in the error, besides the
 # detector's own latency: smoothing, the stream and the camera's reaction.
-LAG = 0.4
+LAG = 0.8
 # Weight of the newest sample in the measured closing rate of an error.
 CLOSING_SMOOTHING = 0.3
 # The most an early stop may take off the dead zone, as a share of it, so a
 # move that just passed the dead zone still runs at least one step.
-MAX_LEAD = 0.4
+MAX_LEAD = 1.5
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 

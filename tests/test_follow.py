@@ -1,5 +1,6 @@
 import json
 import unittest
+import unittest.mock
 
 import follow
 from follow import Detection, Face, Settings, Tracker
@@ -161,6 +162,7 @@ class TrackerTest(unittest.TestCase):
         self.s.update({'shot': 'close_up'})
         self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
 
+    @unittest.mock.patch.object(follow, 'MAX_LEAD', 0)
     def test_movement_continues_until_inside_half_the_dead_zone(self):
         self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
         # 3 % off is inside the 6 % dead zone, but not inside half of it.
