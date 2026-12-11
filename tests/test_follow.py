@@ -303,3 +303,44 @@ class StreamReading(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EarlyStop(unittest.TestCase):
+    def stop_error(self, lag, rate=0.2):
+        """The error at which a move that closes in at rate per second ends."""
+        axis = follow.Axis()
+        error, now = 0.2, 0.0
+        axis.update(error, 0.06, 0.0, now, lag)
+        while axis.update(error, 0.06, 0.0, now, lag):
+            now += 0.1
+            error -= rate * 0.1
+        return error
+
+    def test_a_closing_camera_is_stopped_before_the_dead_zone_is_reached(self):
+        # The error shows a move late, so the camera has gone on by the time
+        # a stop at half the dead zone has been seen.
+        self.assertAlmostEqual(self.stop_error(0), 0.03, delta=0.021)
+        self.assertGreater(self.stop_error(0.6), self.stop_error(0))
+
+    def test_the_stop_comes_earlier_the_faster_the_camera_closes_in(self):
+        self.assertGreater(self.stop_error(0.6, 0.3), self.stop_error(0.6, 0.1))
+
+    def test_a_move_that_just_left_the_dead_zone_still_runs_a_step(self):
+        axis = follow.Axis()
+        axis.update(0.07, 0.06, 0.0, 0.0, 5.0)
+        self.assertTrue(axis.update(0.07, 0.06, 0.0, 0.1, 5.0))
+
+    def test_the_detector_latency_is_part_of_the_lag(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_pan': 10})
+        slow, quick = Tracker(s), Tracker(s)
+        stops = []
+        for t, latency in ((slow, 800), (quick, 0)):
+            error, now = 0.4, 0.0
+            while True:
+                t.observe(Detection([face(1, 0.5 + error, 0.5, 0.18, eye=0.38)], latency, now))
+                if not t.step(now)[0].pan and now > 0.2:
+                    break
+                error, now = error - 0.002, now + 0.1
+            stops.append(error)
+        self.assertGreater(stops[0], stops[1])

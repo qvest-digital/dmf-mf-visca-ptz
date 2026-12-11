@@ -38,6 +38,14 @@ ZOOM_TOLERANCE = 0.15
 # is used; below it the speed falls in proportion, so the camera eases in.
 PAN_FULL_SPEED_AT = 0.25
 ZOOM_FULL_SPEED_AT = 0.7
+# Seconds from a command to its effect showing in the error, besides the
+# detector's own latency: smoothing, the stream and the camera's reaction.
+LAG = 0.4
+# Weight of the newest sample in the measured closing rate of an error.
+CLOSING_SMOOTHING = 0.3
+# The most an early stop may take off the dead zone, as a share of it, so a
+# move that just passed the dead zone still runs at least one step.
+MAX_LEAD = 0.4
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 
@@ -205,20 +213,32 @@ class Axis:
     def __init__(self):
         self.since = None
         self.moving = False
+        self.last = None      # (error size, time) of the previous update while moving
+        self.closing = 0.0    # smoothed rate at which the error shrinks, per second
 
     def reset(self):
-        self.since, self.moving = None, False
+        self.since, self.moving, self.last, self.closing = None, False, None, 0.0
 
-    def update(self, error, tolerance, delay, now):
+    def update(self, error, tolerance, delay, now, lag=0.0):
+        """lag is the seconds between the camera moving and the error showing
+        it. A camera that is closing in is already that far ahead of what the
+        error says, so the stop comes early by the distance it covers in that
+        time, never so early that the move ends where it began."""
         size = abs(error)
         if self.moving:
-            if size < tolerance / 2:
+            if self.last is not None and now > self.last[1]:
+                rate = (self.last[0] - size) / (now - self.last[1])
+                self.closing += CLOSING_SMOOTHING * (rate - self.closing)
+            self.last = (size, now)
+            lead = min(max(0.0, self.closing) * lag, tolerance * MAX_LEAD)
+            if size < tolerance / 2 + lead:
                 self.reset()
         elif size > tolerance:
             if self.since is None:
                 self.since = now
             if now - self.since >= delay:
                 self.moving = True
+                self.last, self.closing = (size, now), 0.0
         else:
             self.since = None
         return self.moving
@@ -303,13 +323,14 @@ class Tracker:
         ex = x - 0.5
         ey = eye_y - SHOTS[s.shot][2]
         tolerance = s.dead_zone / 100
-        pan = self.pan.update(ex, tolerance, s.delay, now)
-        tilt = self.tilt.update(ey, tolerance, s.delay, now)
+        lag = LAG + (self.latency_ms or 0) / 1000
+        pan = self.pan.update(ex, tolerance, s.delay, now, lag)
+        tilt = self.tilt.update(ey, tolerance, s.delay, now, lag)
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
         else:
-            zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now)
+            zoom = self.zoom.update(size, ZOOM_TOLERANCE, s.delay, now, lag)
 
         def speed(error, top, full):
             return max(1, math.ceil(top * min(1.0, abs(error) / full)))
