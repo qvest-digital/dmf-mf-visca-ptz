@@ -163,7 +163,12 @@ def parse_detection(data, received):
         else:
             eye_y = y + EYE_IN_BOX * h
         faces.append(Face(f.get('id'), number(f['confidence']), x + w / 2, y + h / 2, eye_y, w, h))
-    return Detection(faces, data.get('latencyMs'), received)
+    latency = data.get('latencyMs')
+    if latency is not None:
+        latency = number(latency)
+        if latency < 0:
+            raise ValueError("latency is negative")
+    return Detection(faces, latency, received)
 
 
 def read_events(lines):

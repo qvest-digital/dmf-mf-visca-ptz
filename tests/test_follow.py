@@ -80,6 +80,16 @@ class StreamParsing(unittest.TestCase):
         with self.assertRaises(ValueError):
             follow.parse_detection(eyes, 0)
 
+    def test_a_latency_that_is_not_a_finite_nonnegative_number_is_refused(self):
+        # step() adds the latency to the lag, so a bad one would raise there
+        # on every tick instead of being treated as an unreadable event.
+        for bad in ('bad', float('nan'), float('inf'), -1, {}, [1]):
+            with self.assertRaises((ValueError, TypeError), msg=repr(bad)):
+                follow.parse_detection({'version': 1, 'width': 1, 'height': 1, 'faces': [], 'latencyMs': bad}, 0)
+        data = {'version': 1, 'width': 1, 'height': 1, 'faces': []}
+        self.assertIsNone(follow.parse_detection(data, 0).latency_ms)
+        self.assertEqual(follow.parse_detection(dict(data, latencyMs=12), 0).latency_ms, 12)
+
     def test_another_version_is_refused(self):
         with self.assertRaises(ValueError):
             follow.parse_detection({'version': 2, 'width': 1, 'height': 1, 'faces': []}, 0)
