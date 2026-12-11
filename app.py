@@ -694,7 +694,13 @@ class Follower:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, self.sent_at, sent, moved = pt, now, True, True
             zoom_due = now - self.zoom_sent_at >= (self.ZOOM_REFRESH if drive.zoom else self.REFRESH)
-            if zoom != self.last_zoom or zoom_due:
+            if self.settings.max_zoom < 0:
+                # With zoom off the camera's zoom is left alone, a zoom
+                # already in motion apart, which is stopped once.
+                send_zoom = self.last_zoom is not None and self.last_zoom[0] != 0
+            else:
+                send_zoom = zoom != self.last_zoom or zoom_due
+            if send_zoom:
                 if moved:
                     # Behind a pan/tilt packet at once, a zoom has gone unheeded.
                     socketio.sleep(self.ZOOM_GAP)

@@ -90,6 +90,23 @@ class FollowingTheCamera(unittest.TestCase):
             self.f.tick(now)
         self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 2)
 
+    def test_with_zoom_off_the_camera_zoom_is_left_alone_but_a_zoom_in_motion_is_stopped_once(self):
+        self.f.settings.update({'max_zoom': -1})
+        drive = [follow.Drive(zoom=1, zoom_speed=1)]
+        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        for now in (0.0, 0.5, 1.5):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [])
+        self.f.settings.update({'max_zoom': 1})
+        self.f.tick(2.0)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')])
+        self.f.settings.update({'max_zoom': -1})
+        drive[0] = follow.Drive()
+        for now in (2.1, 3.5, 5.0):
+            self.f.tick(now)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
+
     def test_a_zoom_follows_a_pan_in_the_same_tick_with_a_gap(self):
         self.f.tracker.step = lambda now: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
         self.f.tick(0.0)
