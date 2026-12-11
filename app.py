@@ -624,8 +624,16 @@ class Follower:
             if pt != self.last_pt or due:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, sent = pt, True
-            if zoom != self.last_zoom or due:
-                ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[drive.zoom], drive.zoom_speed)
+            if self.settings.max_zoom < 0:
+                # With zoom off the camera's zoom is left alone, a zoom
+                # already in motion apart, which is stopped once. The drive
+                # may predate the switch, so it is not what is sent.
+                zoom = (0, 0)
+                send_zoom = self.last_zoom is not None and self.last_zoom[0] != 0
+            else:
+                send_zoom = zoom != self.last_zoom or due
+            if send_zoom:
+                ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[zoom[0]], zoom[1])
                 self.last_zoom, sent = zoom, True
             if sent:
                 self.sent_at = now

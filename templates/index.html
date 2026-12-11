@@ -769,8 +769,8 @@
                     <input type="range" min="1" max="20" step="1" id="auto-max_tilt" oninput="followLabel(this)" onchange="followSetting('max_tilt', +this.value)">
                 </div>
                 <div class="slider-group">
-                    <div class="slider-header"><span>Max zoom speed (0-7)</span> <span id="lbl-max_zoom"></span></div>
-                    <input type="range" min="0" max="7" step="1" id="auto-max_zoom" oninput="followLabel(this)" onchange="followSetting('max_zoom', +this.value)">
+                    <div class="slider-header"><span>Max zoom speed (Off, 0-7)</span> <span id="lbl-max_zoom"></span></div>
+                    <input type="range" min="-1" max="7" step="1" id="auto-max_zoom" oninput="followLabel(this)" onchange="followSetting('max_zoom', +this.value)">
                 </div>
                 <div class="slider-group">
                     <div class="slider-header"><span>Wait before moving</span> <span id="lbl-delay"></span></div>
@@ -1291,7 +1291,8 @@
             const name = el.id.replace('auto-', '');
             const text = name === 'delay' ? (+el.value).toFixed(1) + ' s'
                 : name === 'dead_zone' ? el.value + '%'
-                : name === 'min_confidence' ? Math.round(el.value * 100) + '%' : el.value;
+                : name === 'min_confidence' ? Math.round(el.value * 100) + '%'
+                : name === 'max_zoom' && +el.value < 0 ? 'Off' : el.value;
             document.getElementById('lbl-' + name).innerText = text;
         }
         function toggleStream() {
