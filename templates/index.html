@@ -1408,8 +1408,8 @@
             g.strokeStyle = '#ffffff55'; g.setLineDash([6, 6]);
             const gh = goal.h * H;
             g.strokeRect(W * goal.x - gh * 0.4, H * goal.y - gh * 0.38, gh * 0.8, gh);
+            g.beginPath(); g.moveTo(0, H * goal.y); g.lineTo(W, H * goal.y); g.stroke();
             g.setLineDash([]);
-            g.beginPath(); g.moveTo(0, H * goal.y); g.lineTo(W, H * goal.y); g.strokeStyle = '#ffffff22'; g.stroke();
             for (const f of v.faces) {
                 g.lineWidth = f.followed ? 3 : 1.5;
                 g.strokeStyle = f.followed ? '#00e5ff' : '#777';
