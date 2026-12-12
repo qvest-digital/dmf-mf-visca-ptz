@@ -18,7 +18,7 @@ SHOTS = {
     'medium_close_shot':  ('Medium close shot',                     0.35, 0.30),
     'waist_shot':         ('Waist shot',                            0.30, 0.25),
     'knee_shot':          ('Knee shot',                             0.25, 0.20),
-    'full':               ('Full shot',                             0.15, 0.20),
+    'full_shot':          ('Full shot',                             0.15, 0.20),
     'long':               ('Long shot / Wide shot',                 0.08, 0.30),
     'extreme_long':       ('Extreme long shot / Extreme wide shot', 0.05, 0.32),
 }

@@ -33,6 +33,12 @@ class SettingsTest(unittest.TestCase):
             s.update({'max_pan': 5, 'max_tilt': 99})
         self.assertEqual(s.max_pan, 1)
 
+    def test_a_shot_of_the_former_table_is_refused_so_a_saved_one_cannot_change_its_framing_silently(self):
+        for former in ('extreme_close_up', 'close_up', 'medium_close_up', 'medium', 'medium_long',
+                       'full', 'wide', 'extreme_wide'):
+            with self.assertRaises(ValueError, msg=former):
+                Settings().update({'shot': former})
+
     def test_values_are_checked(self):
         s = Settings()
         for bad in ({'mode': 'some'}, {'shot': 'huge'}, {'delay': 'x'}, {'delay': float('nan')},

@@ -225,7 +225,7 @@ class Persistence(unittest.TestCase):
         sio.emit('config_change', {'pan_speed': 7, 'tilt_speed': 8, 'zoom_speed': 2, 'ir_disable': True})
         sio.emit('camera_settings', {'invert_pan': True})
         sio.emit('connect_camera', {'mode': 'tcp', 'ip': '10.1.2.3', 'port': 5678})
-        sio.emit('follow_set', {'max_pan': 2, 'mode': 'all', 'shot': 'full', 'url': 'http://f/events', 'key': 'abc'})
+        sio.emit('follow_set', {'max_pan': 2, 'mode': 'all', 'shot': 'full_shot', 'url': 'http://f/events', 'key': 'abc'})
         app.follower.enabled = True
         app.persist()
         data = app.store.load()
@@ -233,7 +233,7 @@ class Persistence(unittest.TestCase):
         self.assertEqual(data['connection']['ip'], '10.1.2.3')
         self.assertTrue(data['camera']['invert_pan'])
         self.assertEqual((data['follow']['max_pan'], data['follow']['mode'], data['follow']['shot'],
-                          data['follow']['url'], data['follow']['key']), (2, 'all', 'full', 'http://f/events', 'abc'))
+                          data['follow']['url'], data['follow']['key']), (2, 'all', 'full_shot', 'http://f/events', 'abc'))
         self.assertNotIn('enabled', data['follow'])
         self.assertEqual(oct(os.stat(app.store.path).st_mode & 0o777), '0o600')
         restarted = app.Follower()
