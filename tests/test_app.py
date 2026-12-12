@@ -259,6 +259,14 @@ class AutomaticPanelLayout(unittest.TestCase):
         self.assertIn('class="auto-row stream"', page)
         self.assertRegex(page, r'(?s)@media \(max-width: 600px\) \{\s*\.auto-row\.stream \{ flex-wrap: wrap; \}\s*\.auto-row\.stream #auto-url \{ flex: 1 1 100%; \}')
 
+    def test_the_steering_point_is_a_ring_with_a_crosshair_and_not_a_filled_dot(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        marker = page[page.index('if (v.seen) {'):page.index('What the camera is doing now')]
+        self.assertIn('g.arc(sx, sy, 8, 0, 7); g.stroke();', marker)
+        self.assertIn('g.moveTo(sx - 14, sy); g.lineTo(sx + 14, sy);', marker)
+        self.assertIn('g.moveTo(sx, sy - 14); g.lineTo(sx, sy + 14);', marker)
+        self.assertNotIn('g.fill()', marker)
+
     def test_the_preview_has_the_pixels_the_screen_shows_for_it(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         self.assertIn('c.clientWidth * ratio', page)
