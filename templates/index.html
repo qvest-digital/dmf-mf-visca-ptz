@@ -1424,8 +1424,14 @@
                 g.stroke();
             }
             if (v.seen) {
-                g.fillStyle = '#ff2a6d';
-                g.beginPath(); g.arc(v.seen.x * W, v.seen.y * H, 5, 0, 7); g.fill();
+                // The point the tracker steers on: a ring with a crosshair through it.
+                const sx = v.seen.x * W, sy = v.seen.y * H;
+                g.strokeStyle = '#ff2a6d'; g.lineWidth = 1.5;
+                g.beginPath(); g.arc(sx, sy, 8, 0, 7); g.stroke();
+                g.beginPath();
+                g.moveTo(sx - 14, sy); g.lineTo(sx + 14, sy);
+                g.moveTo(sx, sy - 14); g.lineTo(sx, sy + 14);
+                g.stroke();
             }
             // What the camera is doing now, as arrows at the edge.
             const d = follow.drive;
