@@ -16,7 +16,7 @@ def seen(tracker, faces, now):
     tracker.observe(Detection(faces, 20, now))
 
 
-def settled(shot='medium'):
+def settled(shot='waist_shot'):
     """A face of the wanted size, on the eye line, in the middle."""
     _, h, eye_line = follow.SHOTS[shot]
     return face(1, 0.5, eye_line + 0.12 * h, h, eye=eye_line)
@@ -32,6 +32,12 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.update({'max_pan': 5, 'max_tilt': 99})
         self.assertEqual(s.max_pan, 1)
+
+    def test_a_shot_of_the_former_table_is_refused_so_a_saved_one_cannot_change_its_framing_silently(self):
+        for former in ('extreme_close_up', 'close_up', 'medium_close_up', 'medium', 'medium_long',
+                       'full', 'wide', 'extreme_wide'):
+            with self.assertRaises(ValueError, msg=former):
+                Settings().update({'shot': former})
 
     def test_values_are_checked(self):
         s = Settings()
@@ -164,7 +170,7 @@ class TrackerTest(unittest.TestCase):
         self.assertGreaterEqual(out[0].pan_speed, 1)
 
     def test_a_face_below_the_eye_line_tilts_down(self):
-        _, h, line = follow.SHOTS['medium']
+        _, h, line = follow.SHOTS['waist_shot']
         drive, _, _ = self.run_for([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
         self.assertEqual(drive.tilt, 1)
 
@@ -182,10 +188,10 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(Tracker(self.s) and self.run_for([face(1, 0.5, 0.4, 0.5, eye=0.38)], 10, 1.5)[0].zoom, -1)
 
     def test_the_shot_size_decides_how_big_the_face_should_be(self):
-        f = [face(1, 0.5, 0.4, 0.18, eye=0.38)]
-        self.s.update({'shot': 'medium'})
+        f = [settled('waist_shot')]
+        self.s.update({'shot': 'waist_shot'})
         self.assertEqual(self.run_for(f, 0, 1.5)[0].zoom, 0)
-        self.s.update({'shot': 'close_up'})
+        self.s.update({'shot': 'head_and_shoulders'})
         self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
 
     @unittest.mock.patch.object(follow, 'STOP_BELOW', 0.5)
@@ -222,7 +228,7 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.t.followed, 2)
 
     def test_all_mode_centres_the_group_and_zooms_out_to_fit_it(self):
-        self.s.update({'mode': 'all', 'shot': 'close_up'})
+        self.s.update({'mode': 'all', 'shot': 'head_and_shoulders'})
         faces = [face(1, 0.02, 0.5, 0.3, eye=0.38), face(2, 0.98, 0.5, 0.3, eye=0.38)]
         drive, _, _ = self.run_for(faces, 0, 1.5)
         # Two close-ups cannot fit side by side, so it zooms out although a
@@ -236,12 +242,12 @@ class TrackerTest(unittest.TestCase):
         # is spread vertically needs the room above and below that line, not
         # a share of the picture around its middle.
         import math
-        self.s.update({'mode': 'all', 'shot': 'medium'})
+        self.s.update({'mode': 'all', 'shot': 'waist_shot'})
         faces = [face(1, 0.3, 0.075 + 0.12 * 0.18, 0.18, eye=0.075), face(2, 0.7, 0.885 + 0.12 * 0.18, 0.18, eye=0.885)]
         seen(self.t, faces, 0)
         factor = math.exp(self.t.seen[2])
         avg_eye = (0.075 + 0.885) / 2
-        eye_line = follow.SHOTS['medium'][2]
+        eye_line = follow.SHOTS['waist_shot'][2]
         for f in faces:
             top = eye_line + factor * (f.top - avg_eye)
             bottom = eye_line + factor * (f.bottom - avg_eye)
