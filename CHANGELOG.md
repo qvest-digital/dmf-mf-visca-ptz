@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0-rc.6](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.5...v1.0.0-rc.6) (2026-12-12)
+
+
+### Features
+
+* **follow:** let the max zoom speed slider turn zoom off ([#23](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/23)) ([b21ed48](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/b21ed486e09ea0bc0becdebbc808e0d4bf6d3802))
+* **follow:** replace the shot table with head shot to extreme long shot ([#28](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/28)) ([39ffa30](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/39ffa300f57a2b6bdb6ee030ee8efa0cdfa6ae52))
+* **ui:** default the manual speeds to 10 percent pan/tilt and zoom 3 ([#24](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/24)) ([cdfbe89](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/cdfbe89e74a5302dad9465677a71da1c690ebb55))
+* **ui:** draw the steering point as a ring with a crosshair ([#27](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/27)) ([f48dacd](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/f48dacd0a12bc428acab369c57844c1dd143326c))
+* **ui:** lay the Automatic panel out in full width rows ([#26](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/26)) ([ac3dc2d](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/ac3dc2d82edd74ac2d6f8a43228031542e486bb6))
+
+
+### Bug Fixes
+
+* **follow:** pan, tilt and zoom run together, stop early, and a command log ([#20](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/20)) ([e3c2364](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/e3c2364f548c9534d8bc48031b447688a01c705e))
+* keep the password manager out of the face stream fields ([#21](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/21)) ([5ddd9ad](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/5ddd9ada5e024b2340412eae6d8eb3c125db000d))
+
 ## [1.0.0-rc.5](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.4...v1.0.0-rc.5) (2026-12-10)
 
 
