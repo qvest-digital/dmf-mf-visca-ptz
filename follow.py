@@ -13,14 +13,14 @@ import time
 # The face box of the detector spans roughly brow to chin, so the figures are
 # approximations of the usual framings and meant to be tuned on the camera.
 SHOTS = {
-    'extreme_close_up': ('Extreme close-up', 0.70, 0.50),
-    'close_up':         ('Close-up',         0.40, 0.45),
-    'medium_close_up':  ('Medium close-up',  0.27, 0.40),
-    'medium':           ('Medium shot',      0.18, 0.38),
-    'medium_long':      ('Medium long shot', 0.13, 0.38),
-    'full':             ('Full shot',        0.09, 0.38),
-    'wide':             ('Wide shot',        0.05, 0.38),
-    'extreme_wide':     ('Extreme wide shot', 0.025, 0.38),
+    'head_shot':          ('Head shot / Close-up',                  0.98, 0.38),
+    'head_and_shoulders': ('Head and shoulders',                    0.75, 0.38),
+    'medium_close_shot':  ('Medium close shot',                     0.35, 0.30),
+    'waist_shot':         ('Waist shot',                            0.30, 0.25),
+    'knee_shot':          ('Knee shot',                             0.25, 0.20),
+    'full':               ('Full shot',                             0.15, 0.20),
+    'long':               ('Long shot / Wide shot',                 0.08, 0.30),
+    'extreme_long':       ('Extreme long shot / Extreme wide shot', 0.05, 0.32),
 }
 MODES = {'biggest': 'Biggest face', 'all': 'All faces'}
 
@@ -68,7 +68,7 @@ class Settings:
 
     def __init__(self):
         self.mode = 'biggest'
-        self.shot = 'medium'
+        self.shot = 'waist_shot'
         for name, (_, _, _, default) in self.FIELDS.items():
             setattr(self, name, default)
 

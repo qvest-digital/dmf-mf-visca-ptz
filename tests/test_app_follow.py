@@ -10,7 +10,11 @@ from follow import Detection, Face
 app.store.path = None
 
 
-def face_at(cx, h=0.18, eye=0.38):
+def face_at(cx, h=None, eye=None):
+    """A face at column cx, by default of the wanted size and on the eye line
+    of the default shot."""
+    _, want_h, want_eye = follow.SHOTS[follow.Settings().shot]
+    h, eye = want_h if h is None else h, want_eye if eye is None else eye
     return Face(1, 0.9, cx, eye + 0.12 * h, eye, 0.8 * h * 9 / 16, h)
 
 
