@@ -52,6 +52,10 @@ Decisions that look odd and are deliberate:
   `delay`, and stops inside half the dead zone (hysteresis). It also stops
   early by `closing rate * lag` (`LAG` plus detector latency), capped at
   `MAX_LEAD` times the dead zone, because the error trails the camera.
+- Pan and tilt share one `Axis` on their distance from the goal, measured in
+  shorter sides of the frame (`Detection.aspect`), so the dead zone is a
+  circle in pixels for any frame shape. An axis within `AXIS_SHARE` of the
+  radius is not driven while the other one closes in.
 - No face, or a detection older than `STALE` (1 s), resets all axes and drives
   nothing.
 - `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in

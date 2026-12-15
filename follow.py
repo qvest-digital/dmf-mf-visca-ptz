@@ -38,6 +38,9 @@ SWITCH_RATIO = 1.3
 FIT = 0.85
 # Weight of the newest detection in the smoothed target.
 SMOOTHING = 0.4
+# Share of the dead zone's radius an axis has to be off by to be driven while
+# the camera moves towards the goal.
+AXIS_SHARE = 0.25
 # Size error, as ln(wanted size / present size), that is left alone.
 ZOOM_TOLERANCE = 0.15
 # Position error, as a fraction of the picture, at which the full maximum speed
@@ -135,8 +138,10 @@ class Face:
 
 
 class Detection:
-    def __init__(self, faces, latency_ms, received):
-        self.faces, self.latency_ms, self.received = faces, latency_ms, received
+    """aspect is the frame's width over its height; a square frame by default."""
+
+    def __init__(self, faces, latency_ms, received, aspect=1.0):
+        self.faces, self.latency_ms, self.received, self.aspect = faces, latency_ms, received, aspect
 
 
 def number(value):
@@ -174,7 +179,7 @@ def parse_detection(data, received):
         latency = number(latency)
         if latency < 0:
             raise ValueError("latency is negative")
-    return Detection(faces, latency, received)
+    return Detection(faces, latency, received, width / height)
 
 
 def read_events(lines):
@@ -264,7 +269,8 @@ class Tracker:
 
     def __init__(self, settings):
         self.s = settings
-        self.pan, self.tilt, self.zoom = Axis(), Axis(), Axis()
+        self.place, self.zoom = Axis(), Axis()    # place: pan and tilt together
+        self.aspect = 1.0
         self.followed = None
         self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
         self.faces = []
@@ -273,7 +279,7 @@ class Tracker:
         self.chosen = ()
 
     def reset(self):
-        for axis in (self.pan, self.tilt, self.zoom):
+        for axis in (self.place, self.zoom):
             axis.reset()
         self.followed, self.seen, self.faces, self.chosen = None, None, [], ()
 
@@ -291,6 +297,7 @@ class Tracker:
         self.latency_ms = detection.latency_ms
         self.received = detection.received
         self.faces = detection.faces
+        self.aspect = detection.aspect
         faces = [f for f in detection.faces if f.confidence >= self.s.min_confidence]
         if not faces:
             self.chosen = ()
@@ -331,21 +338,29 @@ class Tracker:
         in_position, and wait the seconds left before a pending move starts."""
         s = self.s
         if self.seen is None or self.received is None or now - self.received > STALE:
-            self.pan.reset(), self.tilt.reset(), self.zoom.reset()
+            self.place.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         x, eye_y, size = self.seen
         goal = self.goal()
         ex = x - goal['x']
         ey = eye_y - goal['y']
+        # The dead zone is a circle around the goal with a radius of a share of
+        # the shorter side of the picture, so it is as wide in pixels on every
+        # side whatever the frame's shape: errors are measured in shorter sides.
+        ux, uy = ex * max(self.aspect, 1.0), ey * max(1.0 / self.aspect, 1.0)
+        distance = math.hypot(ux, uy)
         tolerance = s.dead_zone / 100
         lag = LAG + (self.latency_ms or 0) / 1000
         # The wait keeps a camera at rest from chasing a face that steps
         # aside. With an axis already moving the camera follows, and the
         # others do not wait again: zooming shifts the picture, and a pan
         # that waited a second each time would only nudge in between.
-        delay = 0.0 if any(a.moving for a in (self.pan, self.tilt, self.zoom)) else s.delay
-        pan = self.pan.update(ex, tolerance, delay, now, lag)
-        tilt = self.tilt.update(ey, tolerance, delay, now, lag)
+        delay = 0.0 if any(a.moving for a in (self.place, self.zoom)) else s.delay
+        moving = self.place.update(distance, tolerance, delay, now, lag)
+        # Outside the circle both axes work towards it, but an axis that is
+        # already close in leaves its error alone instead of nudging at speed 1.
+        pan = moving and abs(ux) > tolerance * AXIS_SHARE
+        tilt = moving and abs(uy) > tolerance * AXIS_SHARE
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
@@ -368,7 +383,7 @@ class Tracker:
         drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed)
         if pan or tilt or zoom:
             return drive, 'moving', None
-        waits = [w for w in (a.waiting(s.delay, now) for a in (self.pan, self.tilt, self.zoom)) if w is not None]
+        waits = [w for w in (a.waiting(s.delay, now) for a in (self.place, self.zoom)) if w is not None]
         if waits:
             return drive, 'waiting', min(waits)
         return drive, 'in_position', None
