@@ -185,7 +185,7 @@ class TrackerTest(unittest.TestCase):
     def test_every_shot_names_a_horizontal_position_inside_the_picture(self):
         for key, (label, h, eye_line, x) in follow.SHOTS.items():
             self.assertTrue(0 < x < 1, key)
-            self.assertTrue(label.isascii(), key)
+            self.assertTrue(label.strip(), key)
 
     def test_a_face_below_the_eye_line_tilts_down(self):
         _, h, line, _ = follow.SHOTS['waist_shot']

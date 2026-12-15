@@ -118,8 +118,10 @@ without the change it covers.
 
 Conventional Commits with a scope (`ui`, `image`, `follow` and so on); the PR
 title becomes the changelog entry. ASCII only in code, comments, docs and
-commit messages. Match the existing style: docstrings state behaviour and the
-reason, constants carry a comment saying what they mean.
+commit messages; a symbol the user is to see, such as an arrow in a shot label,
+is a `\u` escape, and `tests/test_source.py` fails on any other character.
+Match the existing style: docstrings state behaviour and the reason, constants
+carry a comment saying what they mean.
 
 ## What was sent to the camera
 
