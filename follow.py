@@ -399,6 +399,7 @@ class Tracker:
                       for f in self.faces],
             'seen': None if self.seen is None else {'x': self.seen[0], 'y': self.seen[1], 'size': self.seen[2]},
             'goal': self.goal(),
+            'aspect': self.aspect,
             'latency_ms': self.latency_ms,
         }
 

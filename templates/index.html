@@ -1409,12 +1409,18 @@
                 g.beginPath(); g.moveTo(W * f, 0); g.lineTo(W * f, H); g.stroke();
                 g.beginPath(); g.moveTo(0, H * f); g.lineTo(W, H * f); g.stroke();
             }
-            // The wanted framing: a face of the shot's size on the eye line, in the middle.
+            // The wanted framing: a face of the shot's size on the eye line, at the shot's position.
             const goal = v.goal;
             g.strokeStyle = '#ffffff55'; g.setLineDash([6, 6]);
             const gh = goal.h * H;
             g.strokeRect(W * goal.x - gh * 0.4, H * goal.y - gh * 0.38, gh * 0.8, gh);
             g.beginPath(); g.moveTo(0, H * goal.y); g.lineTo(W, H * goal.y); g.stroke();
+            // The dead zone: a circle around the goal point, as wide in pixels on every
+            // side because its radius is a share of the shorter side of the frame.
+            const dead = follow.settings.dead_zone / 100;
+            g.beginPath();
+            g.ellipse(W * goal.x, H * goal.y, W * dead / Math.max(v.aspect, 1), H * dead / Math.max(1 / v.aspect, 1), 0, 0, 7);
+            g.stroke();
             g.setLineDash([]);
             for (const f of v.faces) {
                 g.lineWidth = f.followed ? 3 : 1.5;

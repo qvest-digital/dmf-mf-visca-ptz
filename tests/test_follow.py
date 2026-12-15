@@ -164,6 +164,11 @@ class TrackerTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=(width, height)):
                 follow.parse_detection(event, 0)
 
+    def test_the_view_carries_the_frame_shape_for_drawing_the_dead_zone(self):
+        t = Tracker(self.s)
+        t.observe(Detection([settled()], 20, 0, 16 / 9))
+        self.assertAlmostEqual(t.view()['aspect'], 16 / 9)
+
     def test_the_frame_shape_is_read_from_the_event(self):
         event = {'version': 1, 'width': 1920, 'height': 1080, 'faces': [
             {'id': 1, 'confidence': 1, 'box': {'x': 10, 'y': 10, 'width': 10, 'height': 10}}]}
