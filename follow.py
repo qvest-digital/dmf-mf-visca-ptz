@@ -43,7 +43,7 @@ SMOOTHING = 0.4
 AXIS_SHARE = 0.25
 # Size error, as ln(wanted size / present size), that is left alone.
 ZOOM_TOLERANCE = 0.15
-# Position error, as a fraction of the picture, at which the full maximum speed
+# Position error, as a share of the picture's shorter side, at which the full maximum speed
 # is used; below it the speed falls in proportion, so the camera eases in.
 PAN_FULL_SPEED_AT = 0.25
 ZOOM_FULL_SPEED_AT = 0.7
@@ -376,10 +376,10 @@ class Tracker:
         drive = Drive()
         if pan:
             drive.pan = 1 if ex > 0 else -1
-            drive.pan_speed = min(s.max_pan, speed(ex, s.max_pan, PAN_FULL_SPEED_AT))
+            drive.pan_speed = min(s.max_pan, speed(ux, s.max_pan, PAN_FULL_SPEED_AT))
         if tilt:
             drive.tilt = 1 if ey > 0 else -1
-            drive.tilt_speed = min(s.max_tilt, speed(ey, s.max_tilt, PAN_FULL_SPEED_AT))
+            drive.tilt_speed = min(s.max_tilt, speed(uy, s.max_tilt, PAN_FULL_SPEED_AT))
         if zoom:
             drive.zoom = 1 if size > 0 else -1
             drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))

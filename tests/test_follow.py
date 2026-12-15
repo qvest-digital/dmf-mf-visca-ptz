@@ -143,6 +143,22 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.off_by(0.04, 0, 1.0), 'in_position')
         self.assertEqual(self.off_by(0, 0.04, 1.0), 'in_position')
 
+    def test_the_speed_eases_alike_across_and_up_and_down_in_any_frame_shape(self):
+        _, h, eye_line, x = follow.SHOTS['waist_shot']
+
+        def speeds(dx, dy, aspect):
+            t = Tracker(self.s)
+            self.s.update({'max_pan': 20, 'max_tilt': 20})
+            for k in range(20):
+                now = k * 0.1
+                t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
+                drive, _, _ = t.step(now)
+            return drive.pan_speed, drive.tilt_speed
+
+        # The same distance in pixels, 0.11 shorter sides, either way, in a wide and a tall frame.
+        self.assertEqual(speeds(0.11 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.11, 16 / 9)[1])
+        self.assertEqual(speeds(0.11, 0, 9 / 16)[0], speeds(0, 0.11 * 9 / 16, 9 / 16)[1])
+
     def test_the_dead_zone_is_a_circle_not_a_square(self):
         # Inside the square of 5 % on each axis, outside the circle of 5 %.
         self.assertEqual(self.off_by(0.04, 0.04, 1.0), 'moving')
