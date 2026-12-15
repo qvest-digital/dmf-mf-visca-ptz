@@ -249,6 +249,11 @@ class PageFields(unittest.TestCase):
 
 
 class AutomaticPanelLayout(unittest.TestCase):
+    def test_the_dead_zone_circle_follows_the_slider_while_it_is_dragged(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertRegex(page, r'id="auto-dead_zone" oninput="followLabel\(this\); lastView && drawView\(lastView\)"')
+        self.assertIn("const dead = +document.getElementById('auto-dead_zone').value / 100;", page)
+
     def test_the_dead_zone_is_drawn_as_a_circle_around_the_goal(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         self.assertIn('g.ellipse(W * goal.x, H * goal.y, W * dead / Math.max(v.aspect, 1), H * dead / Math.max(1 / v.aspect, 1)', page)
