@@ -158,6 +158,12 @@ class TrackerTest(unittest.TestCase):
             drive, state, _ = t.step(now)
         self.assertEqual((state, drive.pan, drive.tilt), ('moving', 0, 1))
 
+    def test_a_frame_shape_that_overflows_is_refused(self):
+        for width, height in ((1e-200, 1e200), (1e200, 1e-200)):
+            event = {'version': 1, 'width': width, 'height': height, 'faces': []}
+            with self.assertRaises(ValueError, msg=(width, height)):
+                follow.parse_detection(event, 0)
+
     def test_the_frame_shape_is_read_from_the_event(self):
         event = {'version': 1, 'width': 1920, 'height': 1080, 'faces': [
             {'id': 1, 'confidence': 1, 'box': {'x': 10, 'y': 10, 'width': 10, 'height': 10}}]}

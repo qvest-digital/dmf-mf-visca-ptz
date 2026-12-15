@@ -161,6 +161,9 @@ def parse_detection(data, received):
     width, height = number(data['width']), number(data['height'])
     if width <= 0 or height <= 0:
         raise ValueError("picture size is not positive")
+    aspect = width / height
+    if not 1e-6 < aspect < 1e6:
+        raise ValueError("picture shape is out of range")
     faces = []
     for f in data['faces']:
         box = f['box']
@@ -179,7 +182,7 @@ def parse_detection(data, received):
         latency = number(latency)
         if latency < 0:
             raise ValueError("latency is negative")
-    return Detection(faces, latency, received, width / height)
+    return Detection(faces, latency, received, aspect)
 
 
 def read_events(lines):
