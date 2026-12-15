@@ -35,7 +35,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_a_shot_of_the_former_table_is_refused_so_a_saved_one_cannot_change_its_framing_silently(self):
         for former in ('extreme_close_up', 'close_up', 'medium_close_up', 'medium', 'medium_long',
-                       'full', 'wide', 'extreme_wide'):
+                       'full', 'wide', 'extreme_wide', 'full_shot', 'extreme_long'):
             with self.assertRaises(ValueError, msg=former):
                 Settings().update({'shot': former})
 

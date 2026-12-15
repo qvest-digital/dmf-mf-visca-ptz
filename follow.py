@@ -13,14 +13,13 @@ import time
 # The face box of the detector spans roughly brow to chin, so the figures are
 # approximations of the usual framings and meant to be tuned on the camera.
 SHOTS = {
-    'head_shot':          ('Head shot / Close-up',                  0.98, 0.38),
-    'head_and_shoulders': ('Head and shoulders',                    0.75, 0.38),
-    'medium_close_shot':  ('Medium close shot',                     0.35, 0.30),
-    'waist_shot':         ('Waist shot',                            0.30, 0.25),
-    'knee_shot':          ('Knee shot',                             0.25, 0.20),
-    'full_shot':          ('Full shot',                             0.15, 0.20),
-    'long':               ('Long shot / Wide shot',                 0.08, 0.30),
-    'extreme_long':       ('Extreme long shot / Extreme wide shot', 0.05, 0.32),
+    'head_shot':          ('Head shot / Close-up',                  0.80, 0.40),
+    'head_and_shoulders': ('Head and shoulders',                    0.60, 0.40),
+    'medium_close_shot':  ('Medium close shot',                     0.45, 0.35),
+    'waist_shot':         ('Waist shot',                            0.25, 0.25),
+    'knee_shot':          ('Knee shot',                             0.15, 0.20),
+    'medium_long_shot':   ('Medium Long Shot',                      0.10, 0.15),
+    'long':               ('Long shot / Wide shot',                 0.08, 0.25),
 }
 MODES = {'biggest': 'Biggest face', 'all': 'All faces'}
 
