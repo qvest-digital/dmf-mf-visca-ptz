@@ -1305,19 +1305,21 @@
             socket.emit('follow_set', data);
             renderFollow();
         }
-        function followSetting(name, value) { followSend({ [name]: value }); }
         // A slider's value goes to the controller while it is dragged, at most
         // every 150 ms and ending with the last one, so the framing follows it.
+        // A value sent for good cancels the one still waiting.
         const liveTimers = {};
+        function followSetting(name, value) {
+            clearTimeout(liveTimers[name]);
+            delete liveTimers[name];
+            followSend({ [name]: value });
+        }
         function followLive(el) {
             followLabel(el);
             const name = el.id.replace('auto-', '');
             if (name === 'dead_zone' && lastView) drawView(lastView);
             if (liveTimers[name]) return;
-            liveTimers[name] = setTimeout(() => {
-                delete liveTimers[name];
-                followSetting(name, +el.value);
-            }, 150);
+            liveTimers[name] = setTimeout(() => followSetting(name, +el.value), 150);
         }
         function followLabel(el) {
             const name = el.id.replace('auto-', '');

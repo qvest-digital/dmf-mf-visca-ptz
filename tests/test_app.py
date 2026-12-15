@@ -255,6 +255,10 @@ class AutomaticPanelLayout(unittest.TestCase):
             self.assertIn(f'id="auto-{name}" oninput="followLive(this)"', page)
         self.assertNotIn('oninput="followLabel(this)"', page)
 
+    def test_a_value_sent_for_good_cancels_the_one_still_waiting(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertRegex(page, r'(?s)function followSetting\(name, value\) \{\s*clearTimeout\(liveTimers\[name\]\);\s*delete liveTimers\[name\];')
+
     def test_a_slider_knob_runs_the_whole_track_without_padding_or_border(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         self.assertRegex(page, r'(?s)input\[type="range"\] \{[^}]*margin: 0;\s*padding: 0;\s*border: 0;')
