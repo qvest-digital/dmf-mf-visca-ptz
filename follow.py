@@ -298,18 +298,21 @@ class Tracker:
             return
         chosen = self._choose(faces)
         self.chosen = tuple(id(f) for f in chosen)
-        _, want_h, eye_line, _ = SHOTS[self.s.shot]
+        _, want_h, eye_line, goal_x = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
         eye_y = sum(f.eye_y for f in chosen) / len(chosen)
         factor = want_h / (sum(f.h for f in chosen) / len(chosen))
         if len(chosen) > 1:
-            # Tilt puts the average eye line on the shot's eye line, so the
-            # zoom is bounded by the room above and below that line.
+            # Pan puts the middle of the group on the shot's position and tilt
+            # puts the average eye line on the shot's eye line, so the zoom is
+            # bounded by the room on each side of that point.
             margin = (1 - FIT) / 2
-            width = max(f.right for f in chosen) - min(f.left for f in chosen)
+            left = x - min(f.left for f in chosen)
+            right = max(f.right for f in chosen) - x
             above = eye_y - min(f.top for f in chosen)
             below = max(f.bottom for f in chosen) - eye_y
-            factor = min(factor, FIT / width, (eye_line - margin) / max(above, 1e-6),
+            factor = min(factor, (goal_x - margin) / max(left, 1e-6), (1 - margin - goal_x) / max(right, 1e-6),
+                         (eye_line - margin) / max(above, 1e-6),
                          (1 - margin - eye_line) / max(below, 1e-6))
         size = math.log(factor)
         if self.seen is None:

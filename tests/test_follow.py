@@ -272,6 +272,19 @@ class TrackerTest(unittest.TestCase):
             self.assertGreaterEqual(top, 0)
             self.assertLessEqual(bottom, 1)
 
+    def test_all_mode_keeps_faces_in_the_picture_when_the_shot_is_off_centre(self):
+        import math
+        shots = dict(follow.SHOTS, left_third=('Left third', 0.40, 0.25, 0.25))
+        with unittest.mock.patch.dict(follow.SHOTS, shots):
+            self.s.update({'mode': 'all', 'shot': 'left_third'})
+            faces = [face(1, 0.3, 0.5, 0.18, eye=0.45), face(2, 0.7, 0.5, 0.18, eye=0.45)]
+            seen(self.t, faces, 0)
+            factor = math.exp(self.t.seen[2])
+            x = (min(f.left for f in faces) + max(f.right for f in faces)) / 2
+            for f in faces:
+                self.assertGreaterEqual(0.25 + factor * (f.left - x), 0)
+                self.assertLessEqual(0.25 + factor * (f.right - x), 1)
+
     def test_inverting_is_not_the_trackers_business(self):
         self.assertFalse(hasattr(self.s, 'invert_pan'))
 
