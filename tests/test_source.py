@@ -13,7 +13,7 @@ class SourceIsAscii(unittest.TestCase):
             + sorted((ROOT / 'templates').glob('*.html'))
         self.assertGreater(len(files), 5)
         for path in files:
-            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            for number, line in enumerate(path.read_text(encoding='utf-8').split('\n'), 1):
                 self.assertTrue(line.isascii(), f'{path.relative_to(ROOT)}:{number} holds a character outside ASCII')
 
     def test_the_test_sees_a_character_outside_ascii(self):
