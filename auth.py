@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 
 import jwt
 import requests
-from flask import Response, redirect, request, session
+from flask import Response, current_app, redirect, request, session
 
 VIEWER = 'viewer'
 OPERATOR = 'operator'
@@ -271,11 +271,19 @@ class Auth:
         return redirect(endpoint + ('&' if '?' in endpoint else '?') + query)
 
     def callback(self):
-        # The login is used up whatever comes of it.
-        pending = session.pop('login', None)
+        pending = session.get('login')
         if (not pending or self.now() >= pending['expires']
                 or not hmac.compare_digest(pending['state'].encode(), request.args.get('state', '').encode())):
+            # Not the sign-in this browser started last: a form left open from
+            # before, a sign-in begun again in another tab, a restart of this
+            # server. The issuer usually still has the user signed in, so
+            # starting over ends without another form. Without a session
+            # cookie it would go round in circles, and a refusal stays one.
+            if not request.args.get('error') and request.cookies.get(current_app.config['SESSION_COOKIE_NAME']):
+                return redirect('/auth/login')
             return _text("unknown or expired sign-in, start again at /auth/login", 400)
+        # A sign-in is used up whatever comes of it, but only by its own callback.
+        session.pop('login')
         if request.args.get('error'):
             return _text("sign-in refused: " + request.args['error'], 403)
         try:
