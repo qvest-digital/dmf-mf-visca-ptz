@@ -249,9 +249,24 @@ class PageFields(unittest.TestCase):
 
 
 class AutomaticPanelLayout(unittest.TestCase):
+    def test_every_setting_slider_sends_its_value_while_it_is_dragged(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        for name in ('max_pan', 'max_tilt', 'max_zoom', 'delay', 'dead_zone', 'min_confidence'):
+            self.assertIn(f'id="auto-{name}" oninput="followLive(this)"', page)
+        self.assertNotIn('oninput="followLabel(this)"', page)
+
+    def test_a_value_sent_for_good_cancels_the_one_still_waiting(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertRegex(page, r'(?s)function followSetting\(name, value\) \{\s*clearTimeout\(liveTimers\[name\]\);\s*delete liveTimers\[name\];')
+
+    def test_a_slider_knob_runs_the_whole_track_without_padding_or_border(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertRegex(page, r'(?s)input\[type="range"\] \{[^}]*margin: 0;\s*padding: 0;\s*border: 0;')
+
     def test_the_dead_zone_circle_follows_the_slider_while_it_is_dragged(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
-        self.assertRegex(page, r'id="auto-dead_zone" oninput="followLabel\(this\); lastView && drawView\(lastView\)"')
+        self.assertIn('id="auto-dead_zone" oninput="followLive(this)"', page)
+        self.assertIn("if (name === 'dead_zone' && lastView) drawView(lastView);", page)
         self.assertIn("const dead = +document.getElementById('auto-dead_zone').value / 100;", page)
 
     def test_the_dead_zone_is_drawn_as_a_circle_around_the_goal(self):
