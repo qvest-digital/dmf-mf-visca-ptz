@@ -249,6 +249,10 @@ class PageFields(unittest.TestCase):
 
 
 class AutomaticPanelLayout(unittest.TestCase):
+    def test_the_dead_zone_is_drawn_as_a_circle_around_the_goal(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('g.ellipse(W * goal.x, H * goal.y, W * dead / Math.max(v.aspect, 1), H * dead / Math.max(1 / v.aspect, 1)', page)
+
     def test_every_dropdown_leaves_room_right_of_its_arrow(self):
         page = app.app.test_client().get('/').get_data(as_text=True)
         self.assertRegex(page, r'(?s)\n        select \{[^}]*appearance: none;[^}]*padding-right: 40px;')

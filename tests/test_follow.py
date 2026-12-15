@@ -121,6 +121,75 @@ class TrackerTest(unittest.TestCase):
         self.assertTrue(drive.idle())
         self.assertEqual(state, 'in_position')
 
+    def off_by(self, dx, dy, aspect):
+        """The state of a tracker that sees a settled face dx and dy of a picture
+        width and height away from the goal, in a frame of the given shape."""
+        _, h, eye_line, x = follow.SHOTS['waist_shot']
+        t = Tracker(self.s)
+        state = None
+        for k in range(20):
+            now = k * 0.1
+            t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
+            _, state, _ = t.step(now)
+        return state
+
+    def test_the_dead_zone_is_as_wide_in_pixels_across_as_up_and_down(self):
+        # 4 % of the width is more than 5 % of the height in a 16:9 picture.
+        self.assertEqual(self.off_by(0.04, 0, 16 / 9), 'moving')
+        self.assertEqual(self.off_by(0, 0.04, 16 / 9), 'in_position')
+        # The other way round in a portrait picture.
+        self.assertEqual(self.off_by(0, 0.04, 9 / 16), 'moving')
+        self.assertEqual(self.off_by(0.04, 0, 9 / 16), 'in_position')
+        self.assertEqual(self.off_by(0.04, 0, 1.0), 'in_position')
+        self.assertEqual(self.off_by(0, 0.04, 1.0), 'in_position')
+
+    def test_the_speed_eases_alike_across_and_up_and_down_in_any_frame_shape(self):
+        _, h, eye_line, x = follow.SHOTS['waist_shot']
+
+        def speeds(dx, dy, aspect):
+            t = Tracker(self.s)
+            self.s.update({'max_pan': 20, 'max_tilt': 20})
+            for k in range(20):
+                now = k * 0.1
+                t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
+                drive, _, _ = t.step(now)
+            return drive.pan_speed, drive.tilt_speed
+
+        # The same distance in pixels, 0.11 shorter sides, either way, in a wide and a tall frame.
+        self.assertEqual(speeds(0.11 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.11, 16 / 9)[1])
+        self.assertEqual(speeds(0.11, 0, 9 / 16)[0], speeds(0, 0.11 * 9 / 16, 9 / 16)[1])
+
+    def test_the_dead_zone_is_a_circle_not_a_square(self):
+        # Inside the square of 5 % on each axis, outside the circle of 5 %.
+        self.assertEqual(self.off_by(0.04, 0.04, 1.0), 'moving')
+        self.assertEqual(self.off_by(0.049, 0, 1.0), 'in_position')
+        self.assertEqual(self.off_by(0.03, 0.03, 1.0), 'in_position')
+
+    def test_an_axis_that_is_close_in_is_not_driven_while_the_other_one_closes(self):
+        _, h, eye_line, x = follow.SHOTS['waist_shot']
+        t = Tracker(self.s)
+        for k in range(20):
+            now = k * 0.1
+            t.observe(Detection([face(1, x + 0.002, eye_line + 0.12 * h + 0.3, h, eye=eye_line + 0.3)], 20, now))
+            drive, state, _ = t.step(now)
+        self.assertEqual((state, drive.pan, drive.tilt), ('moving', 0, 1))
+
+    def test_a_frame_shape_that_overflows_is_refused(self):
+        for width, height in ((1e-200, 1e200), (1e200, 1e-200)):
+            event = {'version': 1, 'width': width, 'height': height, 'faces': []}
+            with self.assertRaises(ValueError, msg=(width, height)):
+                follow.parse_detection(event, 0)
+
+    def test_the_view_carries_the_frame_shape_for_drawing_the_dead_zone(self):
+        t = Tracker(self.s)
+        t.observe(Detection([settled()], 20, 0, 16 / 9))
+        self.assertAlmostEqual(t.view()['aspect'], 16 / 9)
+
+    def test_the_frame_shape_is_read_from_the_event(self):
+        event = {'version': 1, 'width': 1920, 'height': 1080, 'faces': [
+            {'id': 1, 'confidence': 1, 'box': {'x': 10, 'y': 10, 'width': 10, 'height': 10}}]}
+        self.assertAlmostEqual(follow.parse_detection(event, 0).aspect, 16 / 9)
+
     def test_nothing_moves_before_the_delay_has_passed(self):
         drive, state, wait = self.run_for([face(1, 0.8, 0.5, 0.18)], 0, 0.5)
         self.assertTrue(drive.idle())
@@ -427,7 +496,7 @@ class EarlyStop(unittest.TestCase):
         for t, latency in ((slow, 800), (quick, 0)):
             error, now = 0.4, 0.0
             while True:
-                t.observe(Detection([face(1, 0.5 + error, 0.5, 0.18, eye=0.38)], latency, now))
+                t.observe(Detection([face(1, 0.5 + error, 0.5, 0.18, eye=0.25)], latency, now))
                 if not t.step(now)[0].pan and now > 0.2:
                     break
                 error, now = error - 0.002, now + 0.1
