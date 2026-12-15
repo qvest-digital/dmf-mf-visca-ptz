@@ -152,7 +152,7 @@ and Stop (or gamepad A) ends it.
   Setting                Default      Meaning
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
-  Shot size              waist_shot   Field size from head shot to extreme long shot, as the height of a face in the picture
+  Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture
   Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; the speed eases down towards the target
   Wait before moving     1 s          An error has to last this long before the camera starts; not while another axis is already moving
   Dead zone              5 %          Position error left alone; once moving it runs on until half of it
