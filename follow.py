@@ -14,19 +14,19 @@ import time
 # The face box of the detector spans roughly brow to chin, so the figures are
 # approximations of the usual framings and meant to be tuned on the camera.
 SHOTS = {
-    'head_shot':                ('Head shot / Close-up',                0.80, 0.40, 0.50),
-    'head_and_shoulders':       ('Head and shoulders',                  0.60, 0.40, 0.50),
-    'medium_close_shot':        ('Medium close shot',                   0.45, 0.35, 0.50),
-    'medium_close_shot_left':   ('Medium close shot - left',            0.45, 0.35, 0.25),
-    'medium_close_shot_right':  ('Medium close shot - right',           0.45, 0.35, 0.75),
-    'waist_shot':               ('Waist shot',                          0.25, 0.25, 0.50),
-    'waist_shot_left':          ('Waist shot - left',                   0.25, 0.25, 0.25),
-    'waist_shot_right':         ('Waist shot - right',                  0.25, 0.25, 0.75),
-    'knee_shot':                ('Knee shot / Cowboy shot',             0.15, 0.20, 0.50),
-    'knee_shot_left':           ('Knee shot / Cowboy shot - left',      0.15, 0.20, 0.25),
-    'knee_shot_right':          ('Knee shot / Cowboy shot - right',     0.15, 0.20, 0.75),
-    'medium_long_shot':         ('Medium Long Shot',                    0.10, 0.15, 0.50),
-    'long':                     ('Long shot / Wide shot',               0.08, 0.25, 0.50),
+    'head_shot':                ('Head shot / Close-up',                            0.80, 0.40, 0.50),
+    'head_and_shoulders':       ('Head and shoulders',                              0.60, 0.40, 0.50),
+    'medium_close_shot':        ('Medium close shot',                               0.45, 0.35, 0.50),
+    'medium_close_shot_left':   ('Medium close shot - left \u2b05\ufe0e',           0.45, 0.35, 0.25),
+    'medium_close_shot_right':  ('Medium close shot - right \u2b95',                0.45, 0.35, 0.75),
+    'waist_shot':               ('Waist shot',                                      0.25, 0.25, 0.50),
+    'waist_shot_left':          ('Waist shot - left \u2b05\ufe0e',                  0.25, 0.25, 0.25),
+    'waist_shot_right':         ('Waist shot - right \u2b95',                       0.25, 0.25, 0.75),
+    'knee_shot':                ('Knee shot / Cowboy shot',                         0.15, 0.20, 0.50),
+    'knee_shot_left':           ('Knee shot / Cowboy shot - left \u2b05\ufe0e',     0.15, 0.20, 0.25),
+    'knee_shot_right':          ('Knee shot / Cowboy shot - right \u2b95',          0.15, 0.20, 0.75),
+    'medium_long_shot':         ('Medium Long Shot',                                0.10, 0.15, 0.50),
+    'long':                     ('Long shot / Wide shot',                           0.08, 0.25, 0.50),
 }
 MODES = {'biggest': 'Biggest face', 'all': 'All faces'}
 
