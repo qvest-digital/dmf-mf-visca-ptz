@@ -162,7 +162,8 @@ class SignIn(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.client.get('/auth/login')
         r = self.client.get('/auth/callback', query_string={'state': 'forged', 'code': 'code'})
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(urlsplit(r.location).path, '/auth/login')
         self.assertEqual(self.client.get('/api/status').status_code, 401)
 
     def test_an_id_token_for_another_sign_in_is_refused(self):
@@ -270,17 +271,51 @@ class SignIn(unittest.TestCase):
         self.assertFalse(sio.is_connected(), 'the open page is dropped on its next event')
         self.assertEqual(self.received(), [])
 
-    def test_a_sign_in_left_too_long_is_refused(self):
+    def test_a_sign_in_left_too_long_starts_over_instead_of_failing(self):
         state = self.start()
         self.clock[0] += signin.LOGIN_TTL + 1
         r = self.client.get('/auth/callback', query_string={'state': state, 'code': 'code'})
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual((r.status_code, urlsplit(r.location).path), (302, '/auth/login'))
         self.assertEqual(self.client.get('/api/status').status_code, 401)
+        self.assertEqual(self.sign_in().status_code, 302)
+        self.assertEqual(self.client.get('/api/status').status_code, 200)
+
+    def test_a_form_left_open_while_another_sign_in_began_starts_over(self):
+        old = self.start()
+        self.start()
+        r = self.client.get('/auth/callback', query_string={'state': old, 'code': 'code'})
+        self.assertEqual((r.status_code, urlsplit(r.location).path), (302, '/auth/login'))
+        self.assertEqual(self.sign_in().status_code, 302)
+        self.assertEqual(self.client.get('/api/status').status_code, 200)
+
+    def test_a_replayed_callback_starts_over_and_keeps_the_session(self):
+        state = self.start()
+        query = {'state': state, 'code': 'code'}
+        self.client.get('/auth/callback', query_string=query)
+        r = self.client.get('/auth/callback', query_string=query)
+        self.assertEqual((r.status_code, urlsplit(r.location).path), (302, '/auth/login'))
+        self.assertEqual(self.client.get('/api/status').status_code, 200)
+
+    def test_without_a_session_cookie_a_callback_is_an_error_and_not_a_loop(self):
+        r = app.app.test_client().get('/auth/callback', query_string={'state': 'any', 'code': 'code'})
+        self.assertEqual(r.status_code, 400)
+
+    def test_a_refusal_of_the_issuer_with_a_foreign_state_is_not_retried(self):
+        self.start()
+        r = self.client.get('/auth/callback', query_string={'state': 'foreign', 'error': 'access_denied'})
+        self.assertEqual(r.status_code, 400)
+
+    def test_a_stray_callback_does_not_use_up_the_sign_in_in_progress(self):
+        state = self.start()
+        self.client.get('/auth/callback', query_string={'state': 'foreign', 'error': 'access_denied'})
+        r = self.client.get('/auth/callback', query_string={'state': state, 'code': 'code'})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.client.get('/api/status').status_code, 200)
 
     def test_a_state_that_is_not_ascii_is_refused_not_a_crash(self):
         self.start()
         r = self.client.get('/auth/callback', query_string={'state': '\u00e9t\u00e9', 'code': 'code'})
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.status_code, 302)
 
     def test_the_session_cookie_is_secure_over_https(self):
         app.use(signin.Auth(issuer=self.issuer.url, client_id='visca-ptz',
