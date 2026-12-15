@@ -17,9 +17,9 @@ def seen(tracker, faces, now):
 
 
 def settled(shot='waist_shot'):
-    """A face of the wanted size, on the eye line, in the middle."""
-    _, h, eye_line = follow.SHOTS[shot]
-    return face(1, 0.5, eye_line + 0.12 * h, h, eye=eye_line)
+    """A face of the wanted size, on the eye line, at the shot's horizontal position."""
+    _, h, eye_line, x = follow.SHOTS[shot]
+    return face(1, x, eye_line + 0.12 * h, h, eye=eye_line)
 
 
 class SettingsTest(unittest.TestCase):
@@ -169,8 +169,26 @@ class TrackerTest(unittest.TestCase):
         self.assertLess(out[0].pan_speed, far.pan_speed)
         self.assertGreaterEqual(out[0].pan_speed, 1)
 
+    def test_a_shot_places_the_face_at_its_horizontal_position(self):
+        shots = dict(follow.SHOTS, left_third=('Left third', 0.25, 0.25, 0.30))
+        with unittest.mock.patch.dict(follow.SHOTS, shots):
+            self.s.update({'shot': 'left_third'})
+            self.assertEqual(self.t.goal()['x'], 0.30)
+            # A face in the middle is right of the wanted place: the camera pans right.
+            drive, state, _ = self.run_for([settled('waist_shot')], 0, 1.5)
+            self.assertEqual((state, drive.pan), ('moving', 1))
+            # A face at the wanted place stays put.
+            self.t = Tracker(self.s)
+            drive, state, _ = self.run_for([settled('left_third')], 0, 3)
+            self.assertEqual((state, drive.pan), ('in_position', 0))
+
+    def test_every_shot_names_a_horizontal_position_inside_the_picture(self):
+        for key, (label, h, eye_line, x) in follow.SHOTS.items():
+            self.assertTrue(0 < x < 1, key)
+            self.assertTrue(label.isascii(), key)
+
     def test_a_face_below_the_eye_line_tilts_down(self):
-        _, h, line = follow.SHOTS['waist_shot']
+        _, h, line, _ = follow.SHOTS['waist_shot']
         drive, _, _ = self.run_for([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
         self.assertEqual(drive.tilt, 1)
 

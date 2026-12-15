@@ -9,17 +9,24 @@ import math
 import time
 
 # Shot sizes by field size. Each is the height of a face box as a fraction of
-# the picture height, and where the eye line sits from the top of the picture.
+# the picture height, where the eye line sits from the top of the picture, and
+# where the middle of the face sits from the left of the picture.
 # The face box of the detector spans roughly brow to chin, so the figures are
 # approximations of the usual framings and meant to be tuned on the camera.
 SHOTS = {
-    'head_shot':          ('Head shot / Close-up',                  0.80, 0.40),
-    'head_and_shoulders': ('Head and shoulders',                    0.60, 0.40),
-    'medium_close_shot':  ('Medium close shot',                     0.45, 0.35),
-    'waist_shot':         ('Waist shot',                            0.25, 0.25),
-    'knee_shot':          ('Knee shot',                             0.15, 0.20),
-    'medium_long_shot':   ('Medium Long Shot',                      0.10, 0.15),
-    'long':               ('Long shot / Wide shot',                 0.08, 0.25),
+    'head_shot':                ('Head shot / Close-up',                0.80, 0.40, 0.50),
+    'head_and_shoulders':       ('Head and shoulders',                  0.60, 0.40, 0.50),
+    'medium_close_shot':        ('Medium close shot',                   0.45, 0.35, 0.50),
+    'medium_close_shot_left':   ('Medium close shot - left',          0.45, 0.35, 0.25),
+    'medium_close_shot_right':  ('Medium close shot - right',         0.45, 0.35, 0.75),
+    'waist_shot':               ('Waist shot',                          0.25, 0.25, 0.50),
+    'waist_shot_left':          ('Waist shot - left',                 0.25, 0.25, 0.25),
+    'waist_shot_right':         ('Waist shot - right',                0.25, 0.25, 0.75),
+    'knee_shot':                ('Knee shot / Cowboy shot',             0.15, 0.20, 0.50),
+    'knee_shot_left':           ('Knee shot / Cowboy shot - left',    0.15, 0.20, 0.25),
+    'knee_shot_right':          ('Knee shot / Cowboy shot - right',   0.15, 0.20, 0.75),
+    'medium_long_shot':         ('Medium Long Shot',                    0.10, 0.15, 0.50),
+    'long':                     ('Long shot / Wide shot',               0.08, 0.25, 0.50),
 }
 MODES = {'biggest': 'Biggest face', 'all': 'All faces'}
 
@@ -291,7 +298,7 @@ class Tracker:
             return
         chosen = self._choose(faces)
         self.chosen = tuple(id(f) for f in chosen)
-        _, want_h, eye_line = SHOTS[self.s.shot]
+        _, want_h, eye_line, _ = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
         eye_y = sum(f.eye_y for f in chosen) / len(chosen)
         factor = want_h / (sum(f.h for f in chosen) / len(chosen))
@@ -313,8 +320,8 @@ class Tracker:
             self.seen = (px + a * (x - px), py + a * (eye_y - py), pz + a * (size - pz))
 
     def goal(self):
-        _, height, eye_line = SHOTS[self.s.shot]
-        return {'x': 0.5, 'y': eye_line, 'h': height}
+        _, height, eye_line, x = SHOTS[self.s.shot]
+        return {'x': x, 'y': eye_line, 'h': height}
 
     def step(self, now):
         """Returns (Drive, state, wait): state is no_face, waiting, moving or
@@ -324,8 +331,9 @@ class Tracker:
             self.pan.reset(), self.tilt.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         x, eye_y, size = self.seen
-        ex = x - 0.5
-        ey = eye_y - SHOTS[s.shot][2]
+        goal = self.goal()
+        ex = x - goal['x']
+        ey = eye_y - goal['y']
         tolerance = s.dead_zone / 100
         lag = LAG + (self.latency_ms or 0) / 1000
         # The wait keeps a camera at rest from chasing a face that steps
