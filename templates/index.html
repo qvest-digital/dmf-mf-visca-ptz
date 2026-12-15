@@ -794,7 +794,7 @@
                 </div>
                 <div class="slider-group">
                     <div class="slider-header"><span>Dead zone (share of shorter side)</span> <span id="lbl-dead_zone"></span></div>
-                    <input type="range" min="1" max="30" step="1" id="auto-dead_zone" oninput="followLabel(this)" onchange="followSetting('dead_zone', +this.value)">
+                    <input type="range" min="1" max="30" step="1" id="auto-dead_zone" oninput="followLabel(this); lastView && drawView(lastView)" onchange="followSetting('dead_zone', +this.value)">
                 </div>
                 <div class="slider-group">
                     <div class="slider-header"><span>Minimum confidence</span> <span id="lbl-min_confidence"></span></div>
@@ -1417,7 +1417,7 @@
             g.beginPath(); g.moveTo(0, H * goal.y); g.lineTo(W, H * goal.y); g.stroke();
             // The dead zone: a circle around the goal point, as wide in pixels on every
             // side because its radius is a share of the shorter side of the frame.
-            const dead = follow.settings.dead_zone / 100;
+            const dead = +document.getElementById('auto-dead_zone').value / 100;   // the slider, so it shows while dragged
             g.beginPath();
             g.ellipse(W * goal.x, H * goal.y, W * dead / Math.max(v.aspect, 1), H * dead / Math.max(1 / v.aspect, 1), 0, 0, 7);
             g.stroke();
