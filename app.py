@@ -511,6 +511,7 @@ class Follower:
         self.error = None
         self.drive = follow.Drive()
         self.last_pt = self.last_zoom = None
+        self.pulse, self.pulse_end = None, 0.0   # the pulse whose stop is pending, and when it is due
         self.sent_at = self.zoom_sent_at = 0.0
         self.loop_running = False
 
@@ -626,6 +627,7 @@ class Follower:
 
     def halt(self):
         with lock:
+            self.pulse = None   # a pulse's own stop is no longer due
             for _ in range(2):
                 ptz.move('stop')
                 ptz.zoom('stop')
@@ -655,11 +657,12 @@ class Follower:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
             moved = False
+            pulsing = self.pulse is not None and now < self.pulse_end
             if drive.pan_for or drive.tilt_for:
-                self._pulse(drive)
-                # Both axes are stopped again, so the next idle drive is no change.
-                self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), time.monotonic(), True, True
-            elif pt != self.last_pt or due:
+                self._pulse(drive, now)
+                # The pulse ends itself, so the idle drives that follow are no change.
+                self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), now, True, True
+            elif (pt != self.last_pt or due) and not pulsing:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, self.sent_at, sent, moved = pt, now, True, True
             if self.settings.max_zoom < 0:
@@ -681,19 +684,33 @@ class Follower:
                 if ptz.sent == before:
                     raise OSError("nothing could be sent to the camera")
 
-    def _pulse(self, drive):
-        """Runs pan and tilt for the seconds the drive gives and stops them,
-        the one with the shorter time first. The camera's own stop is the end
-        of the pulse, not the picture, which shows it a fraction of a second
-        late. Called with the lock held."""
+    def _pulse(self, drive, now):
+        """Starts pan and tilt and leaves their stops to _end_pulse, so the
+        loop goes on, a Stop or a zoom is not kept waiting, and the lock is
+        held only around camera writes. Called with the lock held."""
         runs = [(drive.pan_for, drive.pan), (drive.tilt_for, drive.tilt)]
         ptz.move_raw(drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
+        token = self.pulse = object()
+        self.pulse_end = now + max(seconds for seconds, direction in runs if direction)
+        socketio.start_background_task(self._end_pulse, token, drive, runs)
+
+    def _end_pulse(self, token, drive, runs):
+        """Stops each axis when its time is up, the shorter one first. The
+        camera's own stop is the end of the pulse, not the picture, which shows
+        it a fraction of a second late. A pulse that following has ended or
+        replaced in the meantime is left alone: halt() sent the stop."""
         spent = 0.0
         for end in sorted({seconds for seconds, direction in runs if direction}):
             socketio.sleep(end - spent)
             spent = end
-            pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
-            ptz.move_raw(pan, tilt, drive.pan_speed, drive.tilt_speed)
+            with lock:
+                if self.pulse is not token:
+                    return
+                pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
+                ptz.move_raw(pan, tilt, drive.pan_speed, drive.tilt_speed)
+        with lock:
+            if self.pulse is token:
+                self.pulse = None
 
     def ensure_loop(self):
         if not self.loop_running:

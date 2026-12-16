@@ -74,7 +74,8 @@ SETTLE_MAX = 1.5
 # shorter sides, over STILL_FOR seconds.
 STILL = 0.008
 STILL_FOR = 0.2
-# The shortest pulse sent, and the shortest one a higher speed may make.
+# The shortest pulse sent, which a correction still outside the dead zone gets
+# however small it is, and the shortest one a higher speed may make.
 MIN_PULSE = 0.03
 TARGET_PULSE = 0.15
 MAX_PULSE = 2.0
@@ -378,8 +379,7 @@ class Pulser:
             # More speed only while the pulse stays long enough to time.
             speed = max(1, min(speed_for(error, tops[axis]), int(need / (self.rate[axis] * TARGET_PULSE))))
             seconds = need / (self.rate[axis] * speed)
-            if seconds >= MIN_PULSE:
-                plan[axis] = (1 if error > 0 else -1, speed, min(seconds, MAX_PULSE))
+            plan[axis] = (1 if error > 0 else -1, speed, min(max(seconds, MIN_PULSE), MAX_PULSE))
         self.since = None
         if plan:
             self.sent = (dict(errors), plan)

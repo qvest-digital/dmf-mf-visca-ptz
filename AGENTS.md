@@ -42,8 +42,8 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
 3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
-   passed, and runs a pulse from its start to its stop inside one tick
-   (`_pulse`); zoom is refreshed every 0.25 s while moving. A zoom packet that
+   passed, and starts a pulse, whose stop a background task sends
+   (`_pulse`), skipping the refresh while one runs; zoom is refreshed every 0.25 s while moving. A zoom packet that
    goes out in the same tick as a pan/tilt packet waits `ZOOM_GAP` behind it.
    A send that reaches nobody raises `OSError` and `disable()`s following.
 
@@ -55,7 +55,8 @@ Decisions that look odd and are deliberate:
   a move stopped on the picture goes past the goal every time. The distance
   starts a pulse once it has stayed above the dead zone for `delay`; the pulse
   covers `PULSE_GAIN` of it at the measured rate (`RATE_PRIOR` until measured),
-  `Follower._pulse` sends the stop itself after the time, and nothing is
+  `Follower._pulse` starts it and a background task (`_end_pulse`) sends the
+  stop after the time, which `halt()` cancels, and nothing is
   judged for `SETTLE` after it, nor while the picture still moves (`STILL`
   over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
   the picture went (`Pulser.learn`), per axis, one measurement moving it by at

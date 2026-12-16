@@ -72,15 +72,31 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertLessEqual(pan[0][4], 8)
         self.assertEqual(pan[-1][6:8], b'\x03\x03')  # the pulse is over and stopped by us
 
-    def test_a_pulse_is_stopped_by_the_app_after_its_time(self):
+    def moves(self):
+        return [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
+
+    def test_a_pulse_is_stopped_by_the_app_after_its_time_without_holding_the_loop(self):
         drive = follow.Drive(pan=1, pan_speed=2, pan_for=0.2, tilt=-1, tilt_speed=1, tilt_for=0.1)
         started = time.monotonic()
         self.f._send(drive, 0.0)
-        took = time.monotonic() - started
-        moves = [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
-        self.assertEqual(moves, [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'), bytes.fromhex('02 01 03 03')])
-        self.assertGreaterEqual(took, 0.19)
-        self.assertLess(took, 0.5)
+        self.assertLess(time.monotonic() - started, 0.05, 'the send returns at once')
+        app.socketio.sleep(0.4)
+        self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'),
+                                        bytes.fromhex('02 01 03 03')])
+
+    def test_following_ending_cancels_the_stop_of_a_pulse_in_flight(self):
+        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=0.2), 0.0)
+        self.f.disable('stopped by hand')
+        halted = self.moves()
+        self.assertEqual(halted[0], bytes.fromhex('02 01 02 03'))
+        app.socketio.sleep(0.4)
+        self.assertEqual(self.moves(), [], 'no stop of the pulse after the halt')
+
+    def test_a_pulse_in_flight_is_not_cut_short_by_the_refresh_of_an_idle_drive(self):
+        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=2.0), 0.0)
+        self.f._send(follow.Drive(), 1.5)   # more than REFRESH later, the pulse still runs
+        self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 03')])
+        self.f.disable('stopped by hand')
 
     def test_nothing_is_resent_until_it_changes_or_a_second_has_passed(self):
         self.see(0.5, 0)

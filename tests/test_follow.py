@@ -677,6 +677,12 @@ class Pulses(unittest.TestCase):
         self.settle(t, -5.0, start, drive)   # the picture "went" far more than a pulse can
         self.assertLessEqual(t.place.rate['pan'], follow.RATE_PRIOR * (1 + follow.RATE_SMOOTHING * (follow.RATE_STEP - 1)) + 1e-9)
 
+    def test_a_correction_outside_a_tiny_dead_zone_still_gets_the_shortest_pulse(self):
+        self.s.update({'dead_zone': 1})
+        _, drive, _ = self.first_pulse(0.02)
+        self.assertEqual(drive.pan, 1)
+        self.assertEqual(drive.pan_for, follow.MIN_PULSE)
+
     def test_tilt_pulses_for_its_own_error(self):
         _, drive, _ = self.first_pulse(0.0, 0.3)
         self.assertEqual((drive.pan, drive.tilt), (0, 1))
