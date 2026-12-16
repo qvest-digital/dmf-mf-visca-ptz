@@ -1386,7 +1386,8 @@
 
             const connect = document.getElementById('auto-connect');
             connect.innerText = pending ? 'Working...' : (st.on ? 'Disconnect' : 'Connect');
-            connect.disabled = pending;
+            // Letting go of the stream would end following: stop that first.
+            connect.disabled = pending || follow.enabled;
             connect.classList.toggle('busy', pending);
             const fbtn = document.getElementById('auto-follow');
             fbtn.innerText = pending ? 'Working...' : (follow.enabled ? 'Stop following' : 'Start following');

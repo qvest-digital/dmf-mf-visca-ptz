@@ -308,6 +308,11 @@ class AutomaticPanelLayout(unittest.TestCase):
         self.assertEqual(panel[panel.index('class="auto-sliders"'):].count('<div>\n'), 2, 'two slider columns')
 
 
+    def test_the_stream_button_is_inactive_while_following(self):
+        page = app.app.test_client().get('/').get_data(as_text=True)
+        self.assertIn('connect.disabled = pending || follow.enabled;', page)
+
+
 class DefaultSpeeds(unittest.TestCase):
     def test_a_start_without_a_settings_file_uses_ten_percent_and_zoom_three(self):
         # Startup applies the saved or default values to the controller, so a
