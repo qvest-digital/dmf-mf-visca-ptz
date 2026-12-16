@@ -65,9 +65,15 @@ RATE_PRIOR = 0.7
 # Share of the distance to the goal that a pulse covers; the next pulse takes
 # up the rest, so a rate that is a little off does not end beyond the goal.
 PULSE_GAIN = 0.85
-# Seconds after a pulse before the error is believed again: the stream and
-# the camera's stop trail the stop command.
-SETTLE = 0.5
+# Seconds after a pulse before the error is believed again at the earliest,
+# and at the latest: the stream and the camera's stop trail the stop command
+# by a time that is not known, so the picture has to stand still as well.
+SETTLE = 0.4
+SETTLE_MAX = 1.5
+# The picture stands still when the error changed by less than this, in
+# shorter sides, over STILL_FOR seconds.
+STILL = 0.008
+STILL_FOR = 0.2
 # The shortest pulse sent, and the shortest one a higher speed may make.
 MIN_PULSE = 0.03
 TARGET_PULSE = 0.15
@@ -307,21 +313,40 @@ class Pulser:
         self.since = None
         self.busy_until = None
         self.sent = None      # (error before, {axis: (direction, speed, seconds)}) of the pulse settling
+        self.least = self.until = None    # the earliest and the latest time the settling ends
+        self.trail = []       # (time, errors) while settling
         self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}
 
     def reset(self):
-        self.since, self.busy_until, self.sent = None, None, None
+        self.since, self.busy_until, self.sent, self.least, self.until, self.trail = None, None, None, None, None, []
 
     def busy(self, now):
         return self.busy_until is not None and now < self.busy_until
 
+    def settling(self, now, errors):
+        """True while the picture is not believed yet after a pulse: for
+        SETTLE at least, then while it still moves. It stands still when the
+        error changed by less than STILL over STILL_FOR seconds, and is
+        believed anyway after SETTLE_MAX."""
+        self.trail = [(t, e) for t, e in self.trail + [(now, errors)] if now - t <= STILL_FOR + 0.1]
+        if now < self.least:
+            return True
+        old = [(t, e) for t, e in self.trail if now - t >= STILL_FOR]
+        if now >= self.until or (old and all(abs(old[-1][1][a] - errors[a]) < STILL for a in errors)):
+            self.busy_until = now
+            return False
+        self.busy_until = now + 0.05
+        return True
+
     def learn(self, now, errors):
         """errors is {axis: error} once the settling is over: the distance the
         picture went towards the goal, over the speed and time it ran for."""
-        if self.sent is None or self.busy(now):
+        if self.sent is None:
+            return
+        if self.settling(now, errors):
             return
         before, plan = self.sent
-        self.sent = None
+        self.sent, self.trail = None, []
         for axis, (direction, speed, seconds) in plan.items():
             went = direction * (before[axis] - errors[axis])
             if went <= 0:
@@ -358,7 +383,9 @@ class Pulser:
         self.since = None
         if plan:
             self.sent = (dict(errors), plan)
-            self.busy_until = now + max(sec for _, _, sec in plan.values()) + SETTLE
+            seconds = max(sec for _, _, sec in plan.values())
+            self.busy_until = self.least = now + seconds + SETTLE
+            self.until, self.trail = now + seconds + SETTLE_MAX, []
         return plan
 
     def waiting(self, delay, now):

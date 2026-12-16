@@ -559,6 +559,20 @@ class Pulses(unittest.TestCase):
         eye = self.eye_line + uy
         t.observe(Detection([face(1, x, eye + 0.12 * self.h, self.h, eye=eye)], 20, now, 16 / 9))
 
+    def settle(self, t, ux, start, drive, steps=14):
+        """Steps through the seconds after a pulse with the picture at ux, as
+        the loop does every 0.1 s, and returns the time it is believed again."""
+        now = start
+        for _ in range(steps):
+            now = round(now + 0.1, 3)
+            for _ in range(10):   # the stream delivers many detections to a tick
+                self.see(t, ux, now)
+            again, state, _ = t.step(now)
+            self.assertTrue(again.idle())
+            if not t.place.busy(now):
+                return now
+        self.fail('never settled')
+
     def first_pulse(self, ux, uy=0.0):
         t = Tracker(self.s)
         for k in range(30):
@@ -604,10 +618,35 @@ class Pulses(unittest.TestCase):
             again, state, _ = t.step(now)
             self.assertEqual((again.idle(), state), (True, 'moving'), now)
         # Then the delay runs again before the next pulse.
-        self.see(t, 0.4, over + 0.1)
-        self.assertEqual(t.step(over + 0.1)[1], 'waiting')
-        self.see(t, 0.4, over + 0.1 + self.s.delay)
-        self.assertTrue(t.step(over + 0.1 + self.s.delay)[0].pan_for)
+        ready = self.settle(t, 0.4, over - 0.05, drive)
+        self.see(t, 0.4, ready)
+        self.assertEqual(t.step(ready)[1], 'waiting')
+        self.see(t, 0.4, ready + self.s.delay + 0.01)
+        self.assertTrue(t.step(ready + self.s.delay + 0.01)[0].pan_for)
+
+    def test_a_picture_that_still_moves_is_not_believed_yet(self):
+        t, drive, start = self.first_pulse(0.4)
+        # The picture keeps going for a second after the stop, far later than the usual settling.
+        now, ux = start, 0.4
+        while now < start + drive.pan_for + 1.0:
+            now = round(now + 0.1, 3)
+            ux -= 0.03
+            self.see(t, ux, now)
+            self.assertEqual(t.step(now)[1], 'moving', now)
+        # Standing still it is believed after a moment, and at the latest after SETTLE_MAX.
+        ready = self.settle(t, ux, now, drive)
+        self.assertLessEqual(ready, now + 0.5)
+        self.assertLessEqual(ready, start + drive.pan_for + follow.SETTLE_MAX + 0.1)
+
+    def test_a_picture_that_never_stands_still_is_believed_after_the_longest_settling(self):
+        t, drive, start = self.first_pulse(0.4)
+        now, ux = start, 0.4
+        while t.place.busy(now) and now < start + 5:
+            now = round(now + 0.1, 3)
+            ux -= 0.03
+            self.see(t, ux, now)
+            t.step(now)
+        self.assertLessEqual(now, start + drive.pan_for + follow.SETTLE_MAX + 0.15)
 
     def test_a_camera_slower_than_assumed_is_approached_without_going_past(self):
         before, after = self.closed_loop(0.3)
@@ -624,24 +663,18 @@ class Pulses(unittest.TestCase):
     def test_the_rate_is_what_the_picture_went_per_speed_and_second(self):
         t, drive, start = self.first_pulse(0.4)
         went = 0.3 * drive.pan_speed * drive.pan_for
-        now = start + drive.pan_for + follow.SETTLE + 0.1
-        self.see(t, 0.4 - went, now)
-        t.step(now)
+        self.settle(t, 0.4 - went, start, drive)
         self.assertLess(t.place.rate['pan'], follow.RATE_PRIOR)
         self.assertGreater(t.place.rate['pan'], 0.3)
 
     def test_a_face_that_went_the_other_way_teaches_nothing(self):
         t, drive, start = self.first_pulse(0.4)
-        now = start + drive.pan_for + follow.SETTLE + 0.1
-        self.see(t, 0.6, now)
-        t.step(now)
+        self.settle(t, 0.6, start, drive)
         self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
 
     def test_one_measurement_moves_the_rate_by_at_most_a_factor(self):
         t, drive, start = self.first_pulse(0.4)
-        now = start + drive.pan_for + follow.SETTLE + 0.1
-        self.see(t, -5.0, now)   # the picture "went" far more than a pulse can
-        t.step(now)
+        self.settle(t, -5.0, start, drive)   # the picture "went" far more than a pulse can
         self.assertLessEqual(t.place.rate['pan'], follow.RATE_PRIOR * (1 + follow.RATE_SMOOTHING * (follow.RATE_STEP - 1)) + 1e-9)
 
     def test_tilt_pulses_for_its_own_error(self):

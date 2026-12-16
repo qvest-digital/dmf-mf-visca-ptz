@@ -163,7 +163,9 @@ also starts following then; it is off unless set.
 
 Pan and tilt move in timed pulses: the app sends the move, waits as long as
 the camera needs for the distance, sends the stop, and judges the picture again
-only 0.5 s later, as the picture shows a move and its stop late. How far the
+only once it has settled (at least 0.4 s, until it stands still, 1.5 s at most),
+as the picture shows a move and its stop late by a time that depends on the
+stream and the camera. How far the
 picture goes per speed unit and second is measured from each pulse, so the next
 one is sized to the camera and the zoom as they are. The first pulse assumes a
 fast camera and so falls short. Zoom keeps its continuous move with an early stop.

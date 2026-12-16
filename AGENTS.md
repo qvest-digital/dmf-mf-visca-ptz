@@ -56,7 +56,8 @@ Decisions that look odd and are deliberate:
   starts a pulse once it has stayed above the dead zone for `delay`; the pulse
   covers `PULSE_GAIN` of it at the measured rate (`RATE_PRIOR` until measured),
   `Follower._pulse` sends the stop itself after the time, and nothing is
-  judged for `SETTLE` after it. The rate per speed unit is learned from how far
+  judged for `SETTLE` after it, nor while the picture still moves (`STILL`
+  over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
   the picture went (`Pulser.learn`), per axis, one measurement moving it by at
   most `RATE_STEP`. A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
