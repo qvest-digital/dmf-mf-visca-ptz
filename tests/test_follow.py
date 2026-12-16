@@ -701,6 +701,14 @@ class Pulses(unittest.TestCase):
         self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
         self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
 
+    def test_a_face_that_joins_the_followed_ones_during_a_pulse_teaches_nothing(self):
+        self.s.update({'mode': 'all'})
+        t, drive, start = self.first_pulse(0.4)
+        x = self.goal_x
+        t.observe(Detection([face(1, x, 0.5, self.h), face(2, x + 0.3, 0.5, self.h)], 20, start + 0.05, 16 / 9))
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
+        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+
     def test_pulses_and_what_was_learned_are_logged(self):
         with self.assertLogs('follow', 'INFO') as logged:
             t, drive, start = self.first_pulse(0.4)

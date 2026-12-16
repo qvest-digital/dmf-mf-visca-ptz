@@ -61,8 +61,8 @@ Decisions that look odd and are deliberate:
   judged for `SETTLE` after it, nor while the picture still moves (`STILL`
   over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
   the picture went (`Pulser.learn`), per axis, one measurement moving it by at
-  most `RATE_STEP`. A pulse during which the zoom runs or another face takes
-  over teaches nothing, as the picture then moves for other reasons. Every
+  most `RATE_STEP`. A pulse during which the zoom runs or the ids of the
+  followed faces change teaches nothing, as the picture then moves for other reasons. Every
   pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
 - The distance is measured in shorter sides of the frame

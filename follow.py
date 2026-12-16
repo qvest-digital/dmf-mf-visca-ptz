@@ -430,11 +430,12 @@ class Tracker:
         self.latency_ms = None
         self.received = None
         self.chosen = ()
+        self.ids = None       # the ids of the followed faces, to see one join or leave
 
     def reset(self):
         for axis in (self.place, self.zoom):
             axis.reset()
-        self.followed, self.seen, self.faces, self.chosen = None, None, [], ()
+        self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
 
     def _choose(self, faces):
         if self.s.mode == 'all':
@@ -443,8 +444,6 @@ class Tracker:
         current = next((f for f in faces if f.id is not None and f.id == self.followed), None)
         if current is not None and biggest.h <= current.h * SWITCH_RATIO:
             return [current]
-        if self.followed is not None and biggest.id != self.followed:
-            self.place.disturb()
         self.followed = biggest.id
         return [biggest]
 
@@ -456,10 +455,16 @@ class Tracker:
         faces = [f for f in detection.faces if f.confidence >= self.s.min_confidence]
         if not faces:
             self.chosen = ()
-            self.seen = None
+            self.seen = self.ids = None
             return
         chosen = self._choose(faces)
         self.chosen = tuple(id(f) for f in chosen)
+        # A face that joins or leaves the followed ones moves the error at
+        # once, which is no work of a pulse.
+        ids = frozenset(f.id for f in chosen)
+        if self.ids is not None and ids != self.ids:
+            self.place.disturb()
+        self.ids = ids
         _, want_h, eye_line, goal_x = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
         eye_y = sum(f.eye_y for f in chosen) / len(chosen)
