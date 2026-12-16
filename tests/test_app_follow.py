@@ -84,6 +84,17 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'),
                                         bytes.fromhex('02 01 03 03')])
 
+    def test_the_log_tells_the_follower_from_a_person_at_the_controls(self):
+        app.command_log.clear()
+        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=0.1), 0.0)
+        app.socketio.sleep(0.3)   # the stop of the pulse comes from a background task
+        self.f.halt()
+        app.ptz.move('left')
+        origins = [line.split(' ')[1] for line in app.command_log]
+        self.assertEqual(origins[-1], 'manual')
+        self.assertEqual(set(origins[:-1]), {'auto'})
+        self.assertGreaterEqual(len(origins), 4)
+
     def test_following_ending_cancels_the_stop_of_a_pulse_in_flight(self):
         self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=0.2), 0.0)
         self.f.disable('stopped by hand')

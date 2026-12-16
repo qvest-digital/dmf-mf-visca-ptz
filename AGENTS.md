@@ -148,8 +148,11 @@ carry a comment saying what they mean.
 
 The camera does not answer VISCA-over-IP traffic, so the only record of a
 command is the app's own log: the last 10000 commands sent, newest last, each
-with a UTC time to the millisecond, the sequence number and the hex bytes. It
-lives in the process and is gone after a restart.
+with a UTC time to the millisecond, its origin (`auto` for what the follower
+sent, `manual` for everything else), the sequence number and the hex bytes. The
+origin is `ptz.origin`, set by `ptz.sent_by('auto')` around the follower's
+sends while it holds the camera lock. It lives in the process and is gone
+after a restart.
 
 A caller inside the pod reads it without signing in, from `kubectl exec` or a
 debug container:

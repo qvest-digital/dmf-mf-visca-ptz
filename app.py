@@ -4,6 +4,7 @@ import eventlet
 eventlet.monkey_patch()
 
 import collections
+import contextlib
 import datetime
 import functools
 import ipaddress
@@ -82,6 +83,17 @@ class ViscaController:
         # these turn pan and tilt around for every caller.
         self.invert_pan = False
         self.invert_tilt = False
+        # Who is sending, as the log shows it: a person at the controls or the
+        # follower. Changed only with the camera lock held.
+        self.origin = 'manual'
+
+    @contextlib.contextmanager
+    def sent_by(self, origin):
+        before, self.origin = self.origin, origin
+        try:
+            yield
+        finally:
+            self.origin = before
 
     def _to_nibbles(self, val):
         # Converte un intero in 4 nibbles VISCA (es. 50 -> 0x32 -> 00 00 03 02)
@@ -118,7 +130,7 @@ class ViscaController:
     def _log(self, packet):
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds')
         seq = f" seq {self.seq}" if self.connection_type == 'sony_udp' else ''
-        command_log.append(f"{now}{seq} {packet.hex(' ')}")
+        command_log.append(f"{now} {self.origin}{seq} {packet.hex(' ')}")
 
     def send_visca(self, payload):
         header = bytes([0x80 + self.address])
@@ -631,7 +643,7 @@ class Follower:
                 self.halt()
 
     def halt(self):
-        with lock:
+        with lock, ptz.sent_by('auto'):
             self.pulse = None   # a pulse's own stop is no longer due
             for _ in range(2):
                 ptz.move('stop')
@@ -655,7 +667,7 @@ class Follower:
         pt = (drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
         zoom = (drive.zoom, drive.zoom_speed)
         due = now - self.sent_at >= self.REFRESH
-        with lock:
+        with lock, ptz.sent_by('auto'):
             if not self.enabled:
                 return  # switched off since the drive was computed
             if not ensure_connected()[0]:
@@ -708,7 +720,7 @@ class Follower:
         for end in sorted({seconds for seconds, direction in runs if direction}):
             socketio.sleep(end - spent)
             spent = end
-            with lock:
+            with lock, ptz.sent_by('auto'):
                 if self.pulse is not token:
                     return
                 pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
