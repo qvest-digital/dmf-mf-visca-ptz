@@ -552,12 +552,14 @@ class Pulses(unittest.TestCase):
         self.s = Settings()
         self.s.update({'delay': 1.0, 'max_pan': 10, 'max_tilt': 10, 'max_zoom': -1})
         _, self.h, self.eye_line, self.goal_x = follow.SHOTS[self.s.shot]
+        self.scale = 1.0    # of the wanted face size
 
     def see(self, t, ux, now, uy=0.0):
         """A face ux and uy shorter sides away from the goal, in a 16:9 picture."""
         x = self.goal_x + ux * 9 / 16
         eye = self.eye_line + uy
-        t.observe(Detection([face(1, x, eye + 0.12 * self.h, self.h, eye=eye)], 20, now, 16 / 9))
+        h = self.h * self.scale
+        t.observe(Detection([face(1, x, eye + 0.12 * h, h, eye=eye)], 20, now, 16 / 9))
 
     def settle(self, t, ux, start, drive, steps=14):
         """Steps through the seconds after a pulse with the picture at ux, as
@@ -568,9 +570,9 @@ class Pulses(unittest.TestCase):
             for _ in range(10):   # the stream delivers many detections to a tick
                 self.see(t, ux, now)
             again, state, _ = t.step(now)
-            self.assertTrue(again.idle())
-            if not t.place.busy(now):
-                return now
+            if again.pan_for or again.tilt_for or not t.place.busy(now):
+                return now   # the next pulse starts as soon as the settling ends
+            self.assertEqual((again.pan, again.tilt), (0, 0))
         self.fail('never settled')
 
     def first_pulse(self, ux, uy=0.0):
@@ -682,6 +684,54 @@ class Pulses(unittest.TestCase):
         _, drive, _ = self.first_pulse(0.02)
         self.assertEqual(drive.pan, 1)
         self.assertEqual(drive.pan_for, follow.MIN_PULSE)
+
+    def test_a_zoom_that_moves_the_picture_too_teaches_nothing(self):
+        self.s.update({'max_zoom': 4})
+        self.scale = 0.5    # too small a face: the zoom runs with the pulse
+        t, drive, start = self.first_pulse(0.4)
+        self.assertEqual(t.zoom.moving, True)
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
+        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+
+    def test_a_zoom_that_was_stopped_as_the_pulse_started_teaches_nothing(self):
+        self.s.update({'max_zoom': 4})
+        t = Tracker(self.s)
+        t.zoom.moving = True     # on its way, and the face now has the wanted size
+        before = dict(t.place.rate)
+        for k in range(30):
+            now = k * 0.1
+            self.see(t, 0.4, now)
+            drive, _, _ = t.step(now)
+            if drive.pan_for:
+                break
+        self.assertFalse(t.zoom.moving)
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, now, drive)
+        self.assertEqual(t.place.rate, before)
+
+    def test_a_face_that_takes_over_during_a_pulse_teaches_nothing(self):
+        t, drive, start = self.first_pulse(0.4)
+        # A face twice the size appears and is followed instead.
+        x = self.goal_x
+        t.observe(Detection([face(1, x, 0.5, self.h), face(2, x, 0.5, self.h * 2)], 20, start + 0.05, 16 / 9))
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
+        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+
+    def test_a_face_that_joins_the_followed_ones_during_a_pulse_teaches_nothing(self):
+        self.s.update({'mode': 'all'})
+        t, drive, start = self.first_pulse(0.4)
+        x = self.goal_x
+        t.observe(Detection([face(1, x, 0.5, self.h), face(2, x + 0.3, 0.5, self.h)], 20, start + 0.05, 16 / 9))
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
+        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+
+    def test_pulses_and_what_was_learned_are_logged(self):
+        with self.assertLogs('follow', 'INFO') as logged:
+            t, drive, start = self.first_pulse(0.4)
+            self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
+        text = '\n'.join(logged.output)
+        self.assertIn('pulse: pan +1', text)
+        self.assertIn('settled: pan 0.400 ->', text)
+        self.assertIn('rate 0.700 ->', text)
 
     def test_tilt_pulses_for_its_own_error(self):
         _, drive, _ = self.first_pulse(0.0, 0.3)
