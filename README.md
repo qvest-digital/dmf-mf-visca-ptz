@@ -155,7 +155,7 @@ and Stop (or gamepad A) ends it.
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
   Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; the speed eases down towards the target
   Wait before moving     1 s          An error has to last this long before the camera starts; not while another axis is already moving
-  Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone; once moving it runs on until half of it
+  Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone; once moving it runs on until half of it
   Minimum confidence     0.6          Faces below it are ignored
 
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`

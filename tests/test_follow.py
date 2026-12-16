@@ -159,6 +159,26 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(speeds(0.11 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.11, 16 / 9)[1])
         self.assertEqual(speeds(0.11, 0, 9 / 16)[0], speeds(0, 0.11 * 9 / 16, 9 / 16)[1])
 
+    def zoom_state(self, size_error, dead_zone):
+        """The state of a tracker that sees a face size_error too big, in a settled picture."""
+        self.s.update({'dead_zone': dead_zone, 'max_zoom': 4})
+        _, h, eye_line, x = follow.SHOTS['waist_shot']
+        t = Tracker(self.s)
+        state, drive = None, None
+        for k in range(20):
+            now = k * 0.1
+            hh = h * (1 + size_error)
+            t.observe(Detection([face(1, x, eye_line + 0.12 * hh, hh, eye=eye_line)], 20, now))
+            drive, state, _ = t.step(now)
+        return state, drive.zoom
+
+    def test_the_dead_zone_is_also_the_size_error_the_zoom_leaves_alone(self):
+        self.assertEqual(self.zoom_state(0.03, 5), ('in_position', 0))
+        self.assertEqual(self.zoom_state(0.09, 5), ('moving', -1))
+        self.assertEqual(self.zoom_state(-0.09, 5), ('moving', 1))
+        # A wider setting leaves the same error alone.
+        self.assertEqual(self.zoom_state(0.09, 15), ('in_position', 0))
+
     def test_the_dead_zone_is_a_circle_not_a_square(self):
         # Inside the square of 5 % on each axis, outside the circle of 5 %.
         self.assertEqual(self.off_by(0.04, 0.04, 1.0), 'moving')

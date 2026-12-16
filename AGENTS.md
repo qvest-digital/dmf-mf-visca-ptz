@@ -55,7 +55,8 @@ Decisions that look odd and are deliberate:
 - Pan and tilt share one `Axis` on their distance from the goal, measured in
   shorter sides of the frame (`Detection.aspect`), so the dead zone is a
   circle in pixels for any frame shape. An axis within `AXIS_SHARE` of the
-  radius is not driven while the other one closes in.
+  radius is not driven while the other one closes in. The zoom uses the same
+  setting as its tolerance, on ln of the size ratio.
 - No face, or a detection older than `STALE` (1 s), resets all axes and drives
   nothing.
 - `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in
