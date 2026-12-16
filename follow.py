@@ -527,13 +527,14 @@ class Tracker:
         if self.place.update(distance, tolerance, delay, now):
             plan = self.place.plan(now, errors, {'pan': s.max_pan, 'tilt': s.max_tilt}, tolerance,
                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
+        zoom_ran = self.zoom.moving   # it takes a moment to stop once told to
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
         else:
             zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan else delay, now, lag)
 
-        if zoom or self.zoom.moving:
+        if zoom or zoom_ran:
             self.place.disturb()
 
         drive = Drive()

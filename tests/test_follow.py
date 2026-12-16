@@ -693,6 +693,21 @@ class Pulses(unittest.TestCase):
         self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
         self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
 
+    def test_a_zoom_that_was_stopped_as_the_pulse_started_teaches_nothing(self):
+        self.s.update({'max_zoom': 4})
+        t = Tracker(self.s)
+        t.zoom.moving = True     # on its way, and the face now has the wanted size
+        before = dict(t.place.rate)
+        for k in range(30):
+            now = k * 0.1
+            self.see(t, 0.4, now)
+            drive, _, _ = t.step(now)
+            if drive.pan_for:
+                break
+        self.assertFalse(t.zoom.moving)
+        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, now, drive)
+        self.assertEqual(t.place.rate, before)
+
     def test_a_face_that_takes_over_during_a_pulse_teaches_nothing(self):
         t, drive, start = self.first_pulse(0.4)
         # A face twice the size appears and is followed instead.
