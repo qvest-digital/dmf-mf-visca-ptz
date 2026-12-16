@@ -208,6 +208,17 @@ class Applying(unittest.TestCase):
         self.assertNotIn('url', f.saved())
         self.assertNotIn('"k"', repr(f.snapshot()))
 
+    def test_a_key_of_the_deployment_is_not_saved_when_the_page_sets_the_stream(self):
+        os.environ.pop('FACE_EVENTS_URL', None)
+        os.environ['FACE_EVENTS_KEY'] = 'from-the-environment'
+        self.addCleanup(os.environ.pop, 'FACE_EVENTS_KEY', None)
+        f = app.Follower()
+        f.apply({'url': 'http://faces:8081/events'})
+        self.assertEqual(f.key, '')
+        self.assertNotIn('from-the-environment', repr(f.saved()))
+        f.apply({'key': 'typed'})
+        self.assertEqual(f.saved()['key'], 'typed')
+
 
 class Persistence(unittest.TestCase):
     def setUp(self):

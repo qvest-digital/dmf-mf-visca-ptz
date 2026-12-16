@@ -496,8 +496,11 @@ class Follower:
         self.tracker = follow.Tracker(self.settings)
         # With FACE_EVENTS_URL set the stream is fixed, as VISCA_HOST fixes the camera.
         self.url = os.environ.get('FACE_EVENTS_URL', '').strip()
-        self.key = os.environ.get('FACE_EVENTS_KEY', '')
         self.locked = bool(self.url)
+        # The key from the environment belongs to the fixed stream. Without
+        # one the page's own key is the only one, so a key of the deployment
+        # never lands in the settings file.
+        self.key = os.environ.get('FACE_EVENTS_KEY', '') if self.locked else ''
         self.stream_on = False
         self.stream_state = 'off'
         self.stream_detail = ''
