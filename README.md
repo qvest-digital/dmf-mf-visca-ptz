@@ -178,7 +178,7 @@ The camera holds still when no face is seen or the stream is down. The API is
   Endpoint              Method   Body                              Result
   --------------------- -------- --------------------------------- -------------------------------
   `/api/status`         GET                                        target, configured, connected
-  `/api/log`            GET                                        the last 10000 commands sent to the camera, with time and sequence number; a caller inside the pod needs no sign-in
+  `/api/log`            GET                                        the last 10000 commands sent to the camera, with time, origin (`auto` or `manual`) and sequence number; a caller inside the pod needs no sign-in
   `/api/connect`        POST                                       connects to the configured camera
   `/api/command`        POST     `{"cmd": "move_left", ...}`       same commands as the UI socket
   `/healthz`            GET                                        `ok`

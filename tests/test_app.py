@@ -353,16 +353,34 @@ class CommandLog(unittest.TestCase):
         self.ptz.zoom('tele', 1)
         self.ptz.zoom('stop', 0)
         first, second = app.command_log
-        stamp, seq, number, packet = first.split(' ', 3)
+        stamp, origin, seq, number, packet = first.split(' ', 4)
         self.assertRegex(stamp, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$')
-        self.assertEqual((seq, number, packet), ('seq', '1', '81 01 04 07 21 ff'))
+        self.assertEqual((origin, seq, number, packet), ('manual', 'seq', '1', '81 01 04 07 21 ff'))
         self.assertTrue(second.endswith('seq 2 81 01 04 07 00 ff'))
+
+    def test_a_command_of_the_follower_is_tagged_auto_and_the_tag_does_not_stick(self):
+        with self.ptz.sent_by('auto'):
+            self.ptz.zoom('tele', 1)
+        self.ptz.zoom('stop', 0)
+        self.assertEqual([line.split(' ')[1] for line in app.command_log], ['auto', 'manual'])
+
+    def test_the_tag_is_restored_when_sending_fails(self):
+        with self.assertRaises(RuntimeError):
+            with self.ptz.sent_by('auto'):
+                raise RuntimeError
+        self.assertEqual(self.ptz.origin, 'manual')
+
+    def test_a_serial_or_tcp_line_has_the_tag_and_no_sequence_number(self):
+        self.ptz.connection_type = 'tcp'
+        self.ptz.sock = mock.Mock()
+        self.ptz.zoom('stop', 0)
+        self.assertTrue(app.command_log[-1].split(' ', 1)[1].startswith('manual 81 01 04 07 00 ff'))
 
     def test_the_log_keeps_only_the_newest_lines(self):
         for _ in range(app.LOG_LINES + 5):
             self.ptz.zoom('stop', 0)
         self.assertEqual(len(app.command_log), app.LOG_LINES)
-        self.assertTrue(app.command_log[-1].split(' ')[2] == str(app.LOG_LINES + 5))
+        self.assertTrue(app.command_log[-1].split(' ')[3] == str(app.LOG_LINES + 5))
 
     def test_the_log_is_served_as_text(self):
         self.ptz.zoom('tele', 1)
