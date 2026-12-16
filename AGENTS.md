@@ -42,10 +42,11 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
 3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
-   passed, and starts a pulse, whose stop a background task sends
-   (`_pulse`), skipping the refresh while one runs; zoom is refreshed every 0.25 s while moving. A zoom packet that
-   goes out in the same tick as a pan/tilt packet waits `ZOOM_GAP` behind it.
-   A send that reaches nobody raises `OSError` and `disable()`s following.
+   passed, and starts a pulse, whose stop a background task sends (`_pulse`),
+   skipping the refresh while one runs. Zoom is refreshed every 0.25 s while
+   moving. A zoom packet that goes out in the same tick as a pan/tilt packet
+   waits `ZOOM_GAP` behind it. A send that reaches nobody raises `OSError`
+   and `disable()`s following.
 
 Decisions that look odd and are deliberate:
 
