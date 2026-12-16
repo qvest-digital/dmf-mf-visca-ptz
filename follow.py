@@ -54,6 +54,35 @@ CLOSING_SMOOTHING = 0.3
 # move ends below the error that starts one, or it would end where it can
 # start again at once, and the axis would stop and restart over and over.
 STOP_BELOW = 0.9
+# Pan and tilt move in timed pulses: a move command, a wait, a stop command.
+# The picture shows a move a fraction of a second late and the slowest speed
+# already carries it further than a dead zone is wide, so a move that waits
+# for the picture to say stop goes past the goal every time.
+# Shorter sides of the picture that one unit of pan or tilt speed covers per
+# second, before a pulse has measured it; deliberately high, so that the first
+# pulse falls short of the goal.
+RATE_PRIOR = 0.7
+# Share of the distance to the goal that a pulse covers; the next pulse takes
+# up the rest, so a rate that is a little off does not end beyond the goal.
+PULSE_GAIN = 0.85
+# Seconds after a pulse before the error is believed again at the earliest,
+# and at the latest: the stream and the camera's stop trail the stop command
+# by a time that is not known, so the picture has to stand still as well.
+SETTLE = 0.4
+SETTLE_MAX = 1.5
+# The picture stands still when the error changed by less than this, in
+# shorter sides, over STILL_FOR seconds.
+STILL = 0.008
+STILL_FOR = 0.2
+# The shortest pulse sent, which a correction still outside the dead zone gets
+# however small it is, and the shortest one a higher speed may make.
+MIN_PULSE = 0.03
+TARGET_PULSE = 0.15
+MAX_PULSE = 2.0
+# Weight of a measured rate in the estimate, and how far one measurement may
+# move it, as a factor.
+RATE_SMOOTHING = 0.5
+RATE_STEP = 2.0
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 
@@ -206,18 +235,27 @@ def read_events(lines):
                 data.append(value)
 
 
+def speed(error, top, full):
+    """A speed unit of at most top, in proportion to the error up to full, so
+    the camera eases in."""
+    return max(1, math.ceil(top * min(1.0, abs(error) / full)))
+
+
 class Drive:
     """What the camera should do now: directions are -1, 0 or 1 in picture
     terms (pan right and tilt down are positive, tele is positive)."""
 
-    def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0):
+    def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0, pan_for=None, tilt_for=None):
         self.pan, self.tilt, self.zoom = pan, tilt, zoom
+        # Seconds a pan or tilt runs before it is stopped; None is until told otherwise.
+        self.pan_for, self.tilt_for = pan_for, tilt_for
         self.pan_speed = pan_speed if pan else 1
         self.tilt_speed = tilt_speed if tilt else 1
         self.zoom_speed = zoom_speed if zoom else 0
 
     def key(self):
-        return (self.pan, self.tilt, self.zoom, self.pan_speed, self.tilt_speed, self.zoom_speed)
+        return (self.pan, self.tilt, self.zoom, self.pan_speed, self.tilt_speed, self.zoom_speed,
+                self.pan_for, self.tilt_for)
 
     def idle(self):
         return not (self.pan or self.tilt or self.zoom)
@@ -264,13 +302,103 @@ class Axis:
         return None if self.since is None or self.moving else max(0.0, delay - (now - self.since))
 
 
+class Pulser:
+    """Plans the pan and tilt pulses. A pulse starts once the distance from
+    the goal has stayed above the dead zone for the delay, runs for as long as
+    the camera needs to cover the distance at its measured rate, and is
+    followed by a settling time in which nothing is judged. The rate is
+    measured from how far the picture went, so a camera or a zoom that moves
+    it faster or slower is learned within a pulse or two."""
+
+    def __init__(self):
+        self.since = None
+        self.busy_until = None
+        self.sent = None      # (error before, {axis: (direction, speed, seconds)}) of the pulse settling
+        self.least = self.until = None    # the earliest and the latest time the settling ends
+        self.trail = []       # (time, errors) while settling
+        self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}
+
+    def reset(self):
+        self.since, self.busy_until, self.sent, self.least, self.until, self.trail = None, None, None, None, None, []
+
+    def busy(self, now):
+        return self.busy_until is not None and now < self.busy_until
+
+    def settling(self, now, errors):
+        """True while the picture is not believed yet after a pulse: for
+        SETTLE at least, then while it still moves. It stands still when the
+        error changed by less than STILL over STILL_FOR seconds, and is
+        believed anyway after SETTLE_MAX."""
+        self.trail = [(t, e) for t, e in self.trail + [(now, errors)] if now - t <= STILL_FOR + 0.1]
+        if now < self.least:
+            return True
+        old = [(t, e) for t, e in self.trail if now - t >= STILL_FOR]
+        if now >= self.until or (old and all(abs(old[-1][1][a] - errors[a]) < STILL for a in errors)):
+            self.busy_until = now
+            return False
+        self.busy_until = now + 0.05
+        return True
+
+    def learn(self, now, errors):
+        """errors is {axis: error} once the settling is over: the distance the
+        picture went towards the goal, over the speed and time it ran for."""
+        if self.sent is None:
+            return
+        if self.settling(now, errors):
+            return
+        before, plan = self.sent
+        self.sent, self.trail = None, []
+        for axis, (direction, speed, seconds) in plan.items():
+            went = direction * (before[axis] - errors[axis])
+            if went <= 0:
+                continue    # it did not come closer, or the face moved: nothing to learn
+            measured = went / (seconds * speed)
+            old = self.rate[axis]
+            measured = min(max(measured, old / RATE_STEP), old * RATE_STEP)
+            self.rate[axis] = old + RATE_SMOOTHING * (measured - old)
+
+    def update(self, distance, tolerance, delay, now):
+        """True when a pulse should start now."""
+        if self.busy(now):
+            return False
+        if distance <= tolerance:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        return now - self.since >= delay
+
+    def plan(self, now, errors, tops, tolerance, speed_for):
+        """Starts a pulse towards the goal on every axis that is far enough
+        off; returns {axis: (direction, speed, seconds)}."""
+        plan = {}
+        for axis, error in errors.items():
+            if abs(error) <= tolerance * AXIS_SHARE:
+                continue
+            need = PULSE_GAIN * abs(error)
+            # More speed only while the pulse stays long enough to time.
+            speed = max(1, min(speed_for(error, tops[axis]), int(need / (self.rate[axis] * TARGET_PULSE))))
+            seconds = need / (self.rate[axis] * speed)
+            plan[axis] = (1 if error > 0 else -1, speed, min(max(seconds, MIN_PULSE), MAX_PULSE))
+        self.since = None
+        if plan:
+            self.sent = (dict(errors), plan)
+            seconds = max(sec for _, _, sec in plan.values())
+            self.busy_until = self.least = now + seconds + SETTLE
+            self.until, self.trail = now + seconds + SETTLE_MAX, []
+        return plan
+
+    def waiting(self, delay, now):
+        return None if self.since is None or self.busy(now) else max(0.0, delay - (now - self.since))
+
+
 class Tracker:
     """observe() takes detections as they arrive, step() answers what the
     camera should do at this moment. Neither sends anything."""
 
     def __init__(self, settings):
         self.s = settings
-        self.place, self.zoom = Axis(), Axis()    # place: pan and tilt together
+        self.place, self.zoom = Pulser(), Axis()    # place: pan and tilt together
         self.aspect = 1.0
         self.followed = None
         self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
@@ -358,33 +486,33 @@ class Tracker:
         # aside. With an axis already moving the camera follows, and the
         # others do not wait again: zooming shifts the picture, and a pan
         # that waited a second each time would only nudge in between.
-        delay = 0.0 if any(a.moving for a in (self.place, self.zoom)) else s.delay
-        moving = self.place.update(distance, tolerance, delay, now, lag)
+        delay = 0.0 if self.zoom.moving else s.delay
+        errors = {'pan': ux, 'tilt': uy}
+        self.place.learn(now, errors)
+        placing = self.place.busy(now)
         # Outside the circle both axes work towards it, but an axis that is
         # already close in leaves its error alone instead of nudging at speed 1.
-        pan = moving and abs(ux) > tolerance * AXIS_SHARE
-        tilt = moving and abs(uy) > tolerance * AXIS_SHARE
+        plan = {}
+        if self.place.update(distance, tolerance, delay, now):
+            plan = self.place.plan(now, errors, {'pan': s.max_pan, 'tilt': s.max_tilt}, tolerance,
+                                    lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
         else:
-            zoom = self.zoom.update(size, tolerance, delay, now, lag)
-
-        def speed(error, top, full):
-            return max(1, math.ceil(top * min(1.0, abs(error) / full)))
+            zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan else delay, now, lag)
 
         drive = Drive()
-        if pan:
-            drive.pan = 1 if ex > 0 else -1
-            drive.pan_speed = min(s.max_pan, speed(ux, s.max_pan, PAN_FULL_SPEED_AT))
-        if tilt:
-            drive.tilt = 1 if ey > 0 else -1
-            drive.tilt_speed = min(s.max_tilt, speed(uy, s.max_tilt, PAN_FULL_SPEED_AT))
+        if 'pan' in plan:
+            drive.pan, drive.pan_speed, drive.pan_for = plan['pan']
+        if 'tilt' in plan:
+            drive.tilt, drive.tilt_speed, drive.tilt_for = plan['tilt']
         if zoom:
             drive.zoom = 1 if size > 0 else -1
             drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
-        drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed)
-        if pan or tilt or zoom:
+        drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed,
+                      drive.pan_for, drive.tilt_for)
+        if placing or plan or zoom:
             return drive, 'moving', None
         waits = [w for w in (a.waiting(s.delay, now) for a in (self.place, self.zoom)) if w is not None]
         if waits:
