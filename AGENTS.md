@@ -42,21 +42,32 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
 3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
-   passed; zoom is refreshed every 0.25 s while moving. A zoom packet that
+   passed, and runs a pulse from its start to its stop inside one tick
+   (`_pulse`); zoom is refreshed every 0.25 s while moving. A zoom packet that
    goes out in the same tick as a pan/tilt packet waits `ZOOM_GAP` behind it.
    A send that reaches nobody raises `OSError` and `disable()`s following.
 
 Decisions that look odd and are deliberate:
 
-- `Axis` starts a move only after the error has stayed above the dead zone for
-  `delay`, and stops inside half the dead zone (hysteresis). It also stops
-  early by `closing rate * lag` (`LAG` plus detector latency), capped at
-  `MAX_LEAD` times the dead zone, because the error trails the camera.
-- Pan and tilt share one `Axis` on their distance from the goal, measured in
-  shorter sides of the frame (`Detection.aspect`), so the dead zone is a
-  circle in pixels for any frame shape. An axis within `AXIS_SHARE` of the
-  radius is not driven while the other one closes in. The zoom uses the same
-  setting as its tolerance, on ln of the size ratio.
+- Pan and tilt are timed pulses (`Pulser`), not a move that waits for the
+  picture to say stop: the picture shows a move and its stop about 0.25 s late
+  and the slowest speed 1 already moves it faster than a dead zone is wide, so
+  a move stopped on the picture goes past the goal every time. The distance
+  starts a pulse once it has stayed above the dead zone for `delay`; the pulse
+  covers `PULSE_GAIN` of it at the measured rate (`RATE_PRIOR` until measured),
+  `Follower._pulse` sends the stop itself after the time, and nothing is
+  judged for `SETTLE` after it. The rate per speed unit is learned from how far
+  the picture went (`Pulser.learn`), per axis, one measurement moving it by at
+  most `RATE_STEP`. A higher speed is used only while the pulse stays at least
+  `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
+- The distance is measured in shorter sides of the frame
+  (`Detection.aspect`), so the dead zone is a circle in pixels for any frame
+  shape. An axis within `AXIS_SHARE` of the radius is not pulsed while the
+  other one closes in.
+- Zoom is the continuous kind: `Axis` starts a move after `delay` and stops
+  inside half the tolerance, early by `closing rate * lag` (`LAG` plus
+  detector latency), never above `STOP_BELOW` of the tolerance. Its tolerance
+  is the dead zone setting, on ln of the size ratio.
 - No face, or a detection older than `STALE` (1 s), resets all axes and drives
   nothing.
 - `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in

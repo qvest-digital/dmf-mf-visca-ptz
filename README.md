@@ -153,13 +153,20 @@ and Stop (or gamepad A) ends it.
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
-  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; the speed eases down towards the target
+  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; pan and tilt are timed pulses, whose speed eases down towards the target and stays low enough for a pulse of at least 0.15 s
   Wait before moving     1 s          An error has to last this long before the camera starts; not while another axis is already moving
-  Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone; once moving it runs on until half of it
+  Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone
   Minimum confidence     0.6          Faces below it are ignored
 
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
+
+Pan and tilt move in timed pulses: the app sends the move, waits as long as
+the camera needs for the distance, sends the stop, and judges the picture again
+only 0.5 s later, as the picture shows a move and its stop late. How far the
+picture goes per speed unit and second is measured from each pulse, so the next
+one is sized to the camera and the zoom as they are. The first pulse assumes a
+fast camera and so falls short. Zoom keeps its continuous move with an early stop.
 
 The camera holds still when no face is seen or the stream is down. The API is
 `GET` and `POST /api/follow`.

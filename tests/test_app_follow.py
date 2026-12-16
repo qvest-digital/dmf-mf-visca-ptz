@@ -1,6 +1,7 @@
 import os
 import socket
 import tempfile
+import time
 import unittest
 
 import app
@@ -67,8 +68,19 @@ class FollowingTheCamera(unittest.TestCase):
         self.see(0.9, 1.2)
         self.f.tick(1.2)
         pan = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
-        self.assertEqual(pan[-1][6:8], b'\x02\x03')  # right, tilt still
-        self.assertLessEqual(pan[-1][4], 8)
+        self.assertEqual(pan[0][6:8], b'\x02\x03')  # right, tilt still
+        self.assertLessEqual(pan[0][4], 8)
+        self.assertEqual(pan[-1][6:8], b'\x03\x03')  # the pulse is over and stopped by us
+
+    def test_a_pulse_is_stopped_by_the_app_after_its_time(self):
+        drive = follow.Drive(pan=1, pan_speed=2, pan_for=0.2, tilt=-1, tilt_speed=1, tilt_for=0.1)
+        started = time.monotonic()
+        self.f._send(drive, 0.0)
+        took = time.monotonic() - started
+        moves = [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
+        self.assertEqual(moves, [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'), bytes.fromhex('02 01 03 03')])
+        self.assertGreaterEqual(took, 0.19)
+        self.assertLess(took, 0.5)
 
     def test_nothing_is_resent_until_it_changes_or_a_second_has_passed(self):
         self.see(0.5, 0)

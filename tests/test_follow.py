@@ -1,4 +1,5 @@
 import json
+import math
 import unittest
 import unittest.mock
 
@@ -116,6 +117,18 @@ class TrackerTest(unittest.TestCase):
             now += step
         return out
 
+    def first_move(self, faces, start, seconds, step=0.1):
+        """The first drive that moves the camera, or the last idle one, with its state."""
+        out = None
+        now = start
+        while now <= start + seconds + 1e-9:
+            seen(self.t, faces, now)
+            out = self.t.step(now)
+            if not out[0].idle():
+                break
+            now += step
+        return out
+
     def test_a_framed_face_is_left_alone(self):
         drive, state, _ = self.run_for([settled()], 0, 3)
         self.assertTrue(drive.idle())
@@ -126,12 +139,12 @@ class TrackerTest(unittest.TestCase):
         width and height away from the goal, in a frame of the given shape."""
         _, h, eye_line, x = follow.SHOTS['waist_shot']
         t = Tracker(self.s)
-        state = None
+        states = []
         for k in range(20):
             now = k * 0.1
             t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
-            _, state, _ = t.step(now)
-        return state
+            states.append(t.step(now)[1])
+        return 'moving' if 'moving' in states else states[-1]
 
     def test_the_dead_zone_is_as_wide_in_pixels_across_as_up_and_down(self):
         # 4 % of the width is more than 5 % of the height in a 16:9 picture.
@@ -153,11 +166,14 @@ class TrackerTest(unittest.TestCase):
                 now = k * 0.1
                 t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
                 drive, _, _ = t.step(now)
+                if not drive.idle():
+                    break
             return drive.pan_speed, drive.tilt_speed
 
-        # The same distance in pixels, 0.11 shorter sides, either way, in a wide and a tall frame.
-        self.assertEqual(speeds(0.11 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.11, 16 / 9)[1])
-        self.assertEqual(speeds(0.11, 0, 9 / 16)[0], speeds(0, 0.11 * 9 / 16, 9 / 16)[1])
+        # The same distance in pixels, 0.4 shorter sides, either way, in a wide and a tall frame.
+        self.assertGreater(speeds(0.4 * 9 / 16, 0, 16 / 9)[0], 1)
+        self.assertEqual(speeds(0.4 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.4, 16 / 9)[1])
+        self.assertEqual(speeds(0.4, 0, 9 / 16)[0], speeds(0, 0.4 * 9 / 16, 9 / 16)[1])
 
     def zoom_state(self, size_error, dead_zone):
         """The state of a tracker that sees a face size_error too big, in a settled picture."""
@@ -192,6 +208,8 @@ class TrackerTest(unittest.TestCase):
             now = k * 0.1
             t.observe(Detection([face(1, x + 0.002, eye_line + 0.12 * h + 0.3, h, eye=eye_line + 0.3)], 20, now))
             drive, state, _ = t.step(now)
+            if not drive.idle():
+                break
         self.assertEqual((state, drive.pan, drive.tilt), ('moving', 0, 1))
 
     def test_a_frame_shape_that_overflows_is_refused(self):
@@ -240,23 +258,20 @@ class TrackerTest(unittest.TestCase):
             self.assertTrue(drive.idle())
 
     def test_pan_follows_the_face_after_the_delay_and_never_beyond_the_maximum(self):
-        drive, state, _ = self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
+        drive, state, _ = self.first_move([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
         self.assertEqual(state, 'moving')
         self.assertEqual(drive.pan, 1)
         self.assertLessEqual(drive.pan_speed, 10)
-        drive, _, _ = self.run_for([face(1, 0.05, 0.5, 0.18)], 10, 1.5)
+        self.t = Tracker(self.s)
+        drive, _, _ = self.first_move([face(1, 0.05, 0.5, 0.18)], 10, 1.5)
         self.assertEqual(drive.pan, -1)
 
     def test_speed_eases_down_close_to_the_target(self):
-        far = self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)[0]
-        near = Tracker(self.s)
-        t = near
-        out = None
-        for k in range(30):
-            seen(t, [face(1, 0.5 + 0.08, 0.5, 0.18)], k * 0.1)
-            out = t.step(k * 0.1)
-        self.assertLess(out[0].pan_speed, far.pan_speed)
-        self.assertGreaterEqual(out[0].pan_speed, 1)
+        far = self.first_move([face(1, 0.95, 0.5, 0.18)], 0, 1.5)[0]
+        self.t = Tracker(self.s)
+        near = self.first_move([face(1, 0.5 + 0.08, 0.5, 0.18)], 0, 3)[0]
+        self.assertLess(near.pan_speed, far.pan_speed)
+        self.assertGreaterEqual(near.pan_speed, 1)
 
     def test_a_shot_places_the_face_at_its_horizontal_position(self):
         shots = dict(follow.SHOTS, left_third=('Left third', 0.25, 0.25, 0.30))
@@ -264,7 +279,7 @@ class TrackerTest(unittest.TestCase):
             self.s.update({'shot': 'left_third'})
             self.assertEqual(self.t.goal()['x'], 0.30)
             # A face in the middle is right of the wanted place: the camera pans right.
-            drive, state, _ = self.run_for([settled('waist_shot')], 0, 1.5)
+            drive, state, _ = self.first_move([settled('waist_shot')], 0, 1.5)
             self.assertEqual((state, drive.pan), ('moving', 1))
             # A face at the wanted place stays put.
             self.t = Tracker(self.s)
@@ -278,7 +293,7 @@ class TrackerTest(unittest.TestCase):
 
     def test_a_face_below_the_eye_line_tilts_down(self):
         _, h, line, _ = follow.SHOTS['waist_shot']
-        drive, _, _ = self.run_for([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
+        drive, _, _ = self.first_move([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
         self.assertEqual(drive.tilt, 1)
 
     def test_zoom_speed_zero_still_zooms_and_off_does_not(self):
@@ -495,30 +510,142 @@ class EarlyStop(unittest.TestCase):
             error -= 0.05
         self.assertLessEqual(error, 0.15)
 
-    def test_zoom_and_pan_are_chased_apart_without_stopping_each_other(self):
+    def test_zoom_keeps_going_while_pan_pulses_come_and_go(self):
         s = Settings()
         s.update({'delay': 0.0, 'max_pan': 10, 'max_zoom': 4})
         t = Tracker(s)
+        pulses = 0
         for k in range(40):
             now = k * 0.1
             # The face closes in on both targets, never crossing either.
             x, h = 0.8 - 0.005 * k, 0.05 + 0.002 * k
             t.observe(Detection([face(1, x, 0.4, h, eye=0.38)], 16, now))
-            drive = t.step(now)[0]
+            drive, state, _ = t.step(now)
+            pulses += bool(drive.pan_for)
             if k > 2:
-                self.assertEqual((drive.pan, drive.zoom), (1, 1), f"tick {k}")
+                self.assertEqual((drive.zoom, state), (1, 'moving'), f"tick {k}")
+        self.assertGreaterEqual(pulses, 1)
 
-    def test_the_detector_latency_is_part_of_the_lag(self):
+    def test_the_detector_latency_is_part_of_the_lag_of_the_zoom(self):
         s = Settings()
-        s.update({'delay': 0.0, 'max_pan': 10})
+        s.update({'delay': 0.0, 'max_zoom': 4})
+        _, want_h, eye_line, x = follow.SHOTS[s.shot]
         slow, quick = Tracker(s), Tracker(s)
         stops = []
         for t, latency in ((slow, 800), (quick, 0)):
             error, now = 0.4, 0.0
             while True:
-                t.observe(Detection([face(1, 0.5 + error, 0.5, 0.18, eye=0.25)], latency, now))
-                if not t.step(now)[0].pan and now > 0.2:
+                h = want_h * math.exp(-error)
+                t.observe(Detection([face(1, x, eye_line + 0.12 * h, h, eye=eye_line)], latency, now))
+                if not t.step(now)[0].zoom and now > 0.2:
                     break
                 error, now = error - 0.002, now + 0.1
             stops.append(error)
         self.assertGreater(stops[0], stops[1])
+
+
+class Pulses(unittest.TestCase):
+    """Pan and tilt run in timed pulses, because the picture shows a move too
+    late to stop one at the goal."""
+
+    def setUp(self):
+        self.s = Settings()
+        self.s.update({'delay': 1.0, 'max_pan': 10, 'max_tilt': 10, 'max_zoom': -1})
+        _, self.h, self.eye_line, self.goal_x = follow.SHOTS[self.s.shot]
+
+    def see(self, t, ux, now, uy=0.0):
+        """A face ux and uy shorter sides away from the goal, in a 16:9 picture."""
+        x = self.goal_x + ux * 9 / 16
+        eye = self.eye_line + uy
+        t.observe(Detection([face(1, x, eye + 0.12 * self.h, self.h, eye=eye)], 20, now, 16 / 9))
+
+    def first_pulse(self, ux, uy=0.0):
+        t = Tracker(self.s)
+        for k in range(30):
+            now = k * 0.1
+            self.see(t, ux, now, uy)
+            drive, _, _ = t.step(now)
+            if drive.pan_for or drive.tilt_for:
+                return t, drive, now
+        self.fail('no pulse')
+
+    def closed_loop(self, rate, ux=0.4):
+        """Errors before each pulse of a camera that moves the picture rate
+        shorter sides per second and speed unit, at once."""
+        t = Tracker(self.s)
+        before = []
+        for k in range(400):
+            now = k * 0.1
+            self.see(t, ux, now)
+            drive, _, _ = t.step(now)
+            if drive.pan_for:
+                before.append(ux)
+                ux -= drive.pan * rate * drive.pan_speed * drive.pan_for
+        return before, ux
+
+    def test_a_pulse_covers_a_little_less_than_the_distance_at_the_assumed_rate(self):
+        for error in (0.4, 0.2):
+            _, drive, _ = self.first_pulse(error)
+            covered = drive.pan_for * drive.pan_speed * follow.RATE_PRIOR
+            self.assertAlmostEqual(covered, follow.PULSE_GAIN * error, places=2)
+            self.assertEqual((drive.tilt, drive.tilt_for), (0, None))
+
+    def test_a_higher_speed_never_makes_a_pulse_too_short_to_time(self):
+        self.s.update({'max_pan': 24})
+        _, drive, _ = self.first_pulse(0.6)
+        self.assertGreater(drive.pan_speed, 1)
+        self.assertGreaterEqual(drive.pan_for, follow.TARGET_PULSE * 0.9)
+
+    def test_nothing_is_judged_while_the_pulse_settles(self):
+        t, drive, start = self.first_pulse(0.4)
+        over = start + drive.pan_for + follow.SETTLE
+        for now in (start + 0.1, over - 0.05):
+            self.see(t, 0.4, now)
+            again, state, _ = t.step(now)
+            self.assertEqual((again.idle(), state), (True, 'moving'), now)
+        # Then the delay runs again before the next pulse.
+        self.see(t, 0.4, over + 0.1)
+        self.assertEqual(t.step(over + 0.1)[1], 'waiting')
+        self.see(t, 0.4, over + 0.1 + self.s.delay)
+        self.assertTrue(t.step(over + 0.1 + self.s.delay)[0].pan_for)
+
+    def test_a_camera_slower_than_assumed_is_approached_without_going_past(self):
+        before, after = self.closed_loop(0.3)
+        self.assertLessEqual(abs(after), 0.05)
+        self.assertLessEqual(len(before), 4)
+        self.assertTrue(all(u > 0 for u in before), before)
+        self.assertGreater(after, -0.05)
+
+    def test_a_camera_faster_than_assumed_ends_inside_the_dead_zone(self):
+        before, after = self.closed_loop(0.9)
+        self.assertLessEqual(abs(after), 0.05)
+        self.assertLessEqual(len(before), 4)
+
+    def test_the_rate_is_what_the_picture_went_per_speed_and_second(self):
+        t, drive, start = self.first_pulse(0.4)
+        went = 0.3 * drive.pan_speed * drive.pan_for
+        now = start + drive.pan_for + follow.SETTLE + 0.1
+        self.see(t, 0.4 - went, now)
+        t.step(now)
+        self.assertLess(t.place.rate['pan'], follow.RATE_PRIOR)
+        self.assertGreater(t.place.rate['pan'], 0.3)
+
+    def test_a_face_that_went_the_other_way_teaches_nothing(self):
+        t, drive, start = self.first_pulse(0.4)
+        now = start + drive.pan_for + follow.SETTLE + 0.1
+        self.see(t, 0.6, now)
+        t.step(now)
+        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+
+    def test_one_measurement_moves_the_rate_by_at_most_a_factor(self):
+        t, drive, start = self.first_pulse(0.4)
+        now = start + drive.pan_for + follow.SETTLE + 0.1
+        self.see(t, -5.0, now)   # the picture "went" far more than a pulse can
+        t.step(now)
+        self.assertLessEqual(t.place.rate['pan'], follow.RATE_PRIOR * (1 + follow.RATE_SMOOTHING * (follow.RATE_STEP - 1)) + 1e-9)
+
+    def test_tilt_pulses_for_its_own_error(self):
+        _, drive, _ = self.first_pulse(0.0, 0.3)
+        self.assertEqual((drive.pan, drive.tilt), (0, 1))
+        self.assertTrue(drive.tilt_for)
+

@@ -655,7 +655,11 @@ class Follower:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
             moved = False
-            if pt != self.last_pt or due:
+            if drive.pan_for or drive.tilt_for:
+                self._pulse(drive)
+                # Both axes are stopped again, so the next idle drive is no change.
+                self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), time.monotonic(), True, True
+            elif pt != self.last_pt or due:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, self.sent_at, sent, moved = pt, now, True, True
             if self.settings.max_zoom < 0:
@@ -676,6 +680,20 @@ class Follower:
             if sent:
                 if ptz.sent == before:
                     raise OSError("nothing could be sent to the camera")
+
+    def _pulse(self, drive):
+        """Runs pan and tilt for the seconds the drive gives and stops them,
+        the one with the shorter time first. The camera's own stop is the end
+        of the pulse, not the picture, which shows it a fraction of a second
+        late. Called with the lock held."""
+        runs = [(drive.pan_for, drive.pan), (drive.tilt_for, drive.tilt)]
+        ptz.move_raw(drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
+        spent = 0.0
+        for end in sorted({seconds for seconds, direction in runs if direction}):
+            socketio.sleep(end - spent)
+            spent = end
+            pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
+            ptz.move_raw(pan, tilt, drive.pan_speed, drive.tilt_speed)
 
     def ensure_loop(self):
         if not self.loop_running:
