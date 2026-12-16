@@ -41,8 +41,6 @@ SMOOTHING = 0.4
 # Share of the dead zone's radius an axis has to be off by to be driven while
 # the camera moves towards the goal.
 AXIS_SHARE = 0.25
-# Size error, as ln(wanted size / present size), that is left alone.
-ZOOM_TOLERANCE = 0.15
 # Position error, as a share of the picture's shorter side, at which the full maximum speed
 # is used; below it the speed falls in proportion, so the camera eases in.
 PAN_FULL_SPEED_AT = 0.25
@@ -352,6 +350,8 @@ class Tracker:
         # side whatever the frame's shape: errors are measured in shorter sides.
         ux, uy = ex * max(self.aspect, 1.0), ey * max(1.0 / self.aspect, 1.0)
         distance = math.hypot(ux, uy)
+        # The same setting is the size error left alone: ln of the size ratio
+        # is close to the share a face is too big or too small by.
         tolerance = s.dead_zone / 100
         lag = LAG + (self.latency_ms or 0) / 1000
         # The wait keeps a camera at rest from chasing a face that steps
@@ -368,7 +368,7 @@ class Tracker:
             self.zoom.reset()
             zoom = False
         else:
-            zoom = self.zoom.update(size, ZOOM_TOLERANCE, delay, now, lag)
+            zoom = self.zoom.update(size, tolerance, delay, now, lag)
 
         def speed(error, top, full):
             return max(1, math.ceil(top * min(1.0, abs(error) / full)))
