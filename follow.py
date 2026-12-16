@@ -5,8 +5,11 @@ Nothing here touches the camera or Flask. Tracker turns detections into drive
 decisions; read_events turns the stream into detections. app.py joins them.
 """
 import json
+import logging
 import math
 import time
+
+log = logging.getLogger('follow')
 
 # Shot sizes by field size. Each is the height of a face box as a fraction of
 # the picture height, where the eye line sits from the top of the picture, and
@@ -316,13 +319,23 @@ class Pulser:
         self.sent = None      # (error before, {axis: (direction, speed, seconds)}) of the pulse settling
         self.least = self.until = None    # the earliest and the latest time the settling ends
         self.trail = []       # (time, errors) while settling
+        self.disturbed = False   # something else moved the picture while it settled
         self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}
 
     def reset(self):
         self.since, self.busy_until, self.sent, self.least, self.until, self.trail = None, None, None, None, None, []
+        self.disturbed = False
 
     def busy(self, now):
         return self.busy_until is not None and now < self.busy_until
+
+    def disturb(self):
+        """Something other than the pulse moves the picture while it settles:
+        a zoom shifts every face away from the middle, and another face
+        changes the error at once. What the picture went is then not the
+        pulse's doing and teaches nothing."""
+        if self.sent is not None:
+            self.disturbed = True
 
     def settling(self, now, errors):
         """True while the picture is not believed yet after a pulse: for
@@ -348,14 +361,22 @@ class Pulser:
             return
         before, plan = self.sent
         self.sent, self.trail = None, []
+        if self.disturbed:
+            log.info("settled, rates kept: a zoom or another face moved the picture as well")
+            return
         for axis, (direction, speed, seconds) in plan.items():
             went = direction * (before[axis] - errors[axis])
             if went <= 0:
-                continue    # it did not come closer, or the face moved: nothing to learn
+                # It did not come closer, or the face moved: nothing to learn.
+                log.info("settled: %s %.3f -> %.3f, did not come closer, rate stays %.3f",
+                         axis, before[axis], errors[axis], self.rate[axis])
+                continue
             measured = went / (seconds * speed)
             old = self.rate[axis]
             measured = min(max(measured, old / RATE_STEP), old * RATE_STEP)
             self.rate[axis] = old + RATE_SMOOTHING * (measured - old)
+            log.info("settled: %s %.3f -> %.3f, rate %.3f -> %.3f per speed unit and second",
+                     axis, before[axis], errors[axis], old, self.rate[axis])
 
     def update(self, distance, tolerance, delay, now):
         """True when a pulse should start now."""
@@ -382,7 +403,10 @@ class Pulser:
             plan[axis] = (1 if error > 0 else -1, speed, min(max(seconds, MIN_PULSE), MAX_PULSE))
         self.since = None
         if plan:
-            self.sent = (dict(errors), plan)
+            for axis, (direction, speed, seconds) in plan.items():
+                log.info("pulse: %s %+d, speed %d for %.3f s, error %.3f, rate %.3f",
+                         axis, direction, speed, seconds, errors[axis], self.rate[axis])
+            self.sent, self.disturbed = (dict(errors), plan), False
             seconds = max(sec for _, _, sec in plan.values())
             self.busy_until = self.least = now + seconds + SETTLE
             self.until, self.trail = now + seconds + SETTLE_MAX, []
@@ -419,6 +443,8 @@ class Tracker:
         current = next((f for f in faces if f.id is not None and f.id == self.followed), None)
         if current is not None and biggest.h <= current.h * SWITCH_RATIO:
             return [current]
+        if self.followed is not None and biggest.id != self.followed:
+            self.place.disturb()
         self.followed = biggest.id
         return [biggest]
 
@@ -501,6 +527,9 @@ class Tracker:
             zoom = False
         else:
             zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan else delay, now, lag)
+
+        if zoom or self.zoom.moving:
+            self.place.disturb()
 
         drive = Drive()
         if 'pan' in plan:

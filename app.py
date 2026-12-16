@@ -7,6 +7,7 @@ import collections
 import datetime
 import functools
 import ipaddress
+import logging
 import math
 import os
 import re
@@ -22,6 +23,10 @@ from flask_socketio import ConnectionRefusedError, SocketIO, disconnect, emit
 import auth as signin
 import follow
 from store import Store
+
+# The pulses and the rates learned from them, to the pod's log.
+logging.getLogger('follow').setLevel(logging.INFO)
+logging.getLogger('follow').addHandler(logging.StreamHandler())
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
