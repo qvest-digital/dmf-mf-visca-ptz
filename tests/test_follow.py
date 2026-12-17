@@ -617,6 +617,43 @@ class EdgeHold(unittest.TestCase):
         self.assertEqual(t.step(0.6)[0].zoom, 1)
 
 
+class LostFace(unittest.TestCase):
+    """Where a face was last seen says on which side of the picture it went."""
+
+    def setUp(self):
+        self.t = Tracker(Settings())
+
+    def see(self, faces, now):
+        self.t.observe(Detection(faces, 20, now, 16 / 9))
+
+    def test_a_face_that_vanishes_is_logged_once_with_where_it_was_last_seen(self):
+        edge = face(1, 0.04, 0.3, 0.2)
+        self.see([edge], 0.0)
+        with self.assertLogs('follow', 'INFO') as logged:
+            self.see([], 0.1)
+            self.see([], 0.2)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn('face lost: no face in the detection', logged.output[0])
+        self.assertIn('left 0.00 top 0.20 right 0.07 bottom 0.40, height 0.200', logged.output[0])
+
+    def test_a_stream_gone_quiet_is_logged_once_too(self):
+        self.see([face(1, 0.5, 0.3, 0.2)], 0.0)
+        with self.assertLogs('follow', 'INFO') as logged:
+            self.t.step(0.5)
+            self.t.step(follow.STALE + 0.5)
+            self.t.step(follow.STALE + 0.6)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn('no detection for', logged.output[0])
+
+    def test_a_face_that_is_seen_again_can_be_lost_again(self):
+        self.see([face(1, 0.5, 0.3, 0.2)], 0.0)
+        with self.assertLogs('follow', 'INFO') as logged:
+            self.see([], 0.1)
+            self.see([face(1, 0.5, 0.3, 0.2)], 0.2)
+            self.see([], 0.3)
+        self.assertEqual(len(logged.output), 2)
+
+
 class Pulses(unittest.TestCase):
     """Pan and tilt run in timed pulses, because the picture shows a move too
     late to stop one at the goal."""

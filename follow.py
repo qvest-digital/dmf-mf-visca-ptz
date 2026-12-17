@@ -486,12 +486,13 @@ class Tracker:
         self.received = None
         self.chosen = ()
         self.ids = None       # the ids of the followed faces, to see one join or leave
+        self.last_box = None  # where the followed faces were last seen, for the log of a loss
 
     def reset(self):
         for axis in (self.place, self.zoom):
             axis.reset()
         self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
-        self.scale = self.extent = None
+        self.scale = self.extent = self.last_box = None
         self.held = False
 
     def _choose(self, faces):
@@ -512,6 +513,7 @@ class Tracker:
         faces = [f for f in detection.faces if f.confidence >= self.s.min_confidence]
         if not faces:
             self.chosen = ()
+            self._lost(f"no face in the detection ({len(detection.faces)} below the confidence)")
             self.seen = self.ids = self.scale = self.extent = None
             return
         chosen = self._choose(faces)
@@ -542,6 +544,7 @@ class Tracker:
         scale = math.log(sum(f.h for f in chosen) / len(chosen))
         self.extent = (min(f.left for f in chosen), min(f.top for f in chosen),
                        max(f.right for f in chosen), max(f.bottom for f in chosen))
+        self.last_box = (self.extent, sum(f.h for f in chosen) / len(chosen))
         if self.seen is None:
             self.seen = (x, eye_y, size)
             self.scale = scale
@@ -555,6 +558,16 @@ class Tracker:
         _, height, eye_line, x = SHOTS[self.s.shot]
         return {'x': x, 'y': eye_line, 'h': height}
 
+    def _lost(self, why):
+        """Logs once where the followed faces were last seen, which says on
+        which side of the picture a face went and how big it was."""
+        if self.last_box is None:
+            return
+        (left, top, right, bottom), height = self.last_box
+        self.last_box = None
+        log.info("face lost: %s; last seen left %.2f top %.2f right %.2f bottom %.2f, height %.3f",
+                 why, left, top, right, bottom, height)
+
     def scene(self):
         """The picture as the pulses measure a zoom's share of it."""
         goal = self.goal()
@@ -566,6 +579,8 @@ class Tracker:
         in_position, and wait the seconds left before a pending move starts."""
         s = self.s
         if self.seen is None or self.received is None or now - self.received > STALE:
+            if self.seen is not None and self.received is not None:
+                self._lost(f"no detection for {now - self.received:.1f} s")
             self.place.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         x, eye_y, size = self.seen
