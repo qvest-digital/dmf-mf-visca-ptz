@@ -44,9 +44,12 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
    passed, and starts a pulse, whose stop a background task sends (`_pulse`),
    skipping the refresh while one runs. Zoom is refreshed every 0.25 s while
-   moving. A zoom packet that goes out in the same tick as a pan/tilt packet
-   waits `ZOOM_GAP` behind it. A send that reaches nobody raises `OSError`
-   and `disable()`s following.
+   moving. A Sony packet waits until `PACKET_GAP` after the one before (in
+   `_send_raw`): a stop that followed another packet closer than that did not
+   take effect and the camera moved on until the next refresh, a second later,
+   which took the face out of the picture. The stop of a pulse is sent twice
+   (`STOP_AGAIN`), and a face lost has the camera stopped at once. A send that
+   reaches nobody raises `OSError` and `disable()`s following.
 
 Decisions that look odd and are deliberate:
 

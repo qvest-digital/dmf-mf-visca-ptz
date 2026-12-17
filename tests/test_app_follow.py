@@ -79,10 +79,29 @@ class FollowingTheCamera(unittest.TestCase):
         drive = follow.Drive(pan=1, pan_speed=2, pan_for=0.2, tilt=-1, tilt_speed=1, tilt_for=0.1)
         started = time.monotonic()
         self.f._send(drive, 0.0)
-        self.assertLess(time.monotonic() - started, 0.05, 'the send returns at once')
+        self.assertLess(time.monotonic() - started, 0.1, 'the send returns at once')
         app.socketio.sleep(0.4)
+        # The stop is sent once more, as one the camera did not heed leaves it moving.
         self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'),
-                                        bytes.fromhex('02 01 03 03')])
+                                        bytes.fromhex('02 01 03 03'), bytes.fromhex('02 01 03 03')])
+
+    def test_a_lost_face_stops_the_camera_at_once_not_at_the_next_refresh(self):
+        self.f.state, self.f.last_pt, self.f.sent_at = 'moving', (0, 0, 1, 1), 0.5
+        self.f.tick(0.6)   # no face in the tracker
+        self.assertEqual(self.f.state, 'no_face')
+        self.assertEqual(self.moves(), [bytes.fromhex('01 01 03 03')])
+        self.f.tick(0.7)
+        self.assertEqual(self.moves(), [], 'and not again until the refresh')
+
+    def test_packets_to_the_camera_keep_a_gap_it_can_heed(self):
+        app.ptz.zoom('stop', 0)
+        for _ in range(3):
+            app.ptz.move('stop')
+        times = [t for t in (line.split(' ')[0] for line in app.command_log)][-4:]
+        import datetime
+        stamps = [datetime.datetime.fromisoformat(t).timestamp() for t in times]
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        self.assertGreaterEqual(min(gaps), app.PACKET_GAP - 0.005)
 
     def test_the_log_tells_the_follower_from_a_person_at_the_controls(self):
         app.command_log.clear()
