@@ -68,7 +68,8 @@ Decisions that look odd and are deliberate:
   as big, and neither does one during which the ids of the followed faces
   change. The rate is kept for the face size of the first pulse (`Pulser.ref`)
   and carried to another size in proportion (`rate_at`), as the same turn
-  moves a zoomed picture further. Every pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
+  moves a zoomed picture further. Every pulse and every rate learned goes to the pod log (logger `follow`), and so does a face lost, once, with the box
+  it was last seen in: a coordinate below 0 or above 1 is the side it left by. A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
 - The distance is measured in shorter sides of the frame
   (`Detection.aspect`), so the dead zone is a circle in pixels for any frame

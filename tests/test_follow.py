@@ -634,7 +634,7 @@ class LostFace(unittest.TestCase):
             self.see([], 0.2)
         self.assertEqual(len(logged.output), 1)
         self.assertIn('face lost: no face in the detection', logged.output[0])
-        self.assertIn('left 0.00 top 0.20 right 0.07 bottom 0.40, height 0.200', logged.output[0])
+        self.assertIn('left -0.01 top 0.20 right 0.09 bottom 0.40, height 0.200', logged.output[0])
 
     def test_a_stream_gone_quiet_is_logged_once_too(self):
         self.see([face(1, 0.5, 0.3, 0.2)], 0.0)
