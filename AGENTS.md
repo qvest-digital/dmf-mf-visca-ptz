@@ -61,9 +61,14 @@ Decisions that look odd and are deliberate:
   judged for `SETTLE` after it, nor while the picture still moves (`STILL`
   over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
   the picture went (`Pulser.learn`), per axis, one measurement moving it by at
-  most `RATE_STEP`. A pulse during which the zoom runs or the ids of the
-  followed faces change teaches nothing, as the picture then moves for other reasons. Every
-  pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
+  most `RATE_STEP`. A zoom scales the picture about its middle, so what it
+  alone would have moved is taken out of the pulse's distance (`zoomed_errors`,
+  from the smoothed ln face height, `Tracker.scale`); under `LEARN_MIN_MOVE`
+  of expected movement such a pulse teaches nothing, as the zoom's noise is
+  as big, and neither does one during which the ids of the followed faces
+  change. The rate is kept for the face size of the first pulse (`Pulser.ref`)
+  and carried to another size in proportion (`rate_at`), as the same turn
+  moves a zoomed picture further. Every pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
 - The distance is measured in shorter sides of the frame
   (`Detection.aspect`), so the dead zone is a circle in pixels for any frame
@@ -73,6 +78,11 @@ Decisions that look odd and are deliberate:
   inside half the tolerance, early by `closing rate * lag` (`LAG` plus
   detector latency), never above `STOP_BELOW` of the tolerance. Its tolerance
   is the dead zone setting, on ln of the size ratio.
+- A zoom in is held (`fits_after`, `EDGE_AHEAD`, `EDGE_MARGIN`) while the
+  followed faces' box would leave the picture after a zoom of the smaller of
+  `EDGE_AHEAD` and the factor still to do: a zoom carries a face away from the
+  middle faster than a tilt follows. The zoom axis is reset, so a zoom running
+  is stopped, and it starts again without the delay. A zoom out is never held.
 - No face, or a detection older than `STALE` (1 s), resets all axes and drives
   nothing.
 - `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in

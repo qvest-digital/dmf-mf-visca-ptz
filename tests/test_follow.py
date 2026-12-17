@@ -236,10 +236,10 @@ class TrackerTest(unittest.TestCase):
 
     def test_a_moving_axis_spares_the_others_the_wait(self):
         # Small and off to the side: zoom and pan both need to move.
-        face_ = [face(1, 0.8, 0.5, 0.05, eye=0.38)]
+        face_ = [face(1, 0.8, 0.5, 0.18, eye=0.38)]
         self.s.update({'delay': 3.0})
         # Only the zoom error starts first when the pan is within tolerance.
-        seen(self.t, [face(1, 0.5, 0.4, 0.05, eye=0.38)], 0)
+        seen(self.t, [face(1, 0.5, 0.4, 0.18, eye=0.38)], 0)
         self.t.zoom.moving = True
         seen(self.t, face_, 0.1)
         drive, state, _ = self.t.step(0.1)
@@ -297,7 +297,7 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(drive.tilt, 1)
 
     def test_zoom_speed_zero_still_zooms_and_off_does_not(self):
-        small = [face(1, 0.5, 0.4, 0.05, eye=0.38)]
+        small = [face(1, 0.5, 0.4, 0.18, eye=0.38)]
         self.s.update({'max_zoom': 0})
         drive = self.run_for(small, 0, 1.5)[0]
         self.assertEqual((drive.zoom, drive.zoom_speed), (1, 0))
@@ -306,15 +306,18 @@ class TrackerTest(unittest.TestCase):
         self.assertRaises(ValueError, self.s.update, {'max_zoom': -2})
 
     def test_a_small_face_zooms_in_and_a_big_one_out(self):
-        self.assertEqual(self.run_for([face(1, 0.5, 0.4, 0.05, eye=0.38)], 0, 1.5)[0].zoom, 1)
+        self.assertEqual(self.run_for([face(1, 0.5, 0.4, 0.18, eye=0.38)], 0, 1.5)[0].zoom, 1)
         self.assertEqual(Tracker(self.s) and self.run_for([face(1, 0.5, 0.4, 0.5, eye=0.38)], 10, 1.5)[0].zoom, -1)
 
     def test_the_shot_size_decides_how_big_the_face_should_be(self):
         f = [settled('waist_shot')]
         self.s.update({'shot': 'waist_shot'})
         self.assertEqual(self.run_for(f, 0, 1.5)[0].zoom, 0)
+        # The same face, put on the other shot's eye line, is too small for it.
         self.s.update({'shot': 'head_and_shoulders'})
-        self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
+        _, h, eye_line, x = follow.SHOTS['head_and_shoulders']
+        placed = [face(1, x, eye_line + 0.03, 0.25, eye=eye_line)]
+        self.assertEqual(self.run_for(placed, 10, 1.5)[0].zoom, 1)
 
     @unittest.mock.patch.object(follow, 'STOP_BELOW', 0.5)
     def test_movement_continues_until_inside_half_the_dead_zone(self):
@@ -518,7 +521,7 @@ class EarlyStop(unittest.TestCase):
         for k in range(40):
             now = k * 0.1
             # The face closes in on both targets, never crossing either.
-            x, h = 0.8 - 0.005 * k, 0.05 + 0.002 * k
+            x, h = 0.7 - 0.005 * k, 0.15 + 0.002 * k
             t.observe(Detection([face(1, x, 0.4, h, eye=0.38)], 16, now))
             drive, state, _ = t.step(now)
             pulses += bool(drive.pan_for)
@@ -542,6 +545,76 @@ class EarlyStop(unittest.TestCase):
                 error, now = error - 0.002, now + 0.1
             stops.append(error)
         self.assertGreater(stops[0], stops[1])
+
+
+class EdgeHold(unittest.TestCase):
+    """A zoom in multiplies how far a face is from the middle of the picture,
+    so it is held while that would put the face out of it."""
+
+    def setUp(self):
+        self.s = Settings()
+        self.s.update({'delay': 0.0, 'max_zoom': 4, 'max_tilt': 10, 'max_pan': 10})
+        _, self.h, self.eye_line, self.goal_x = follow.SHOTS[self.s.shot]
+
+    def run_for(self, faces, ticks=15):
+        t = Tracker(self.s)
+        out = []
+        for k in range(ticks):
+            now = k * 0.1
+            for _ in range(5):
+                t.observe(Detection(faces, 20, now, 16 / 9))
+            out.append(t.step(now)[0])
+        return t, out
+
+    def test_the_box_has_to_fit_after_the_zoom_less_a_margin(self):
+        self.assertTrue(follow.fits_after((0.4, 0.4, 0.6, 0.6), 2.0))
+        self.assertFalse(follow.fits_after((0.4, 0.4, 0.6, 0.6), 5.0))
+        self.assertFalse(follow.fits_after((0.1, 0.4, 0.6, 0.6), 1.25), 'a left edge at 0.1 reaches -0.0')
+        # Too close to a side by less than the margin.
+        edge = 1 - follow.EDGE_MARGIN
+        self.assertTrue(follow.fits_after((0.4, 0.4, edge, 0.6), 1.0))
+        self.assertFalse(follow.fits_after((0.4, 0.4, edge + 0.01, 0.6), 1.0))
+
+    def test_a_small_face_high_in_the_picture_is_not_zoomed_in_on(self):
+        # Too small by a factor of 2, and so high that a zoom of EDGE_AHEAD
+        # would put its top out of the picture: only the tilt works.
+        h = self.h / 2
+        high = [face(1, self.goal_x, 0.10 + 0.12 * h, h, eye=0.10)]
+        _, drives = self.run_for(high)
+        self.assertEqual({d.zoom for d in drives}, {0})
+        self.assertTrue(any(d.tilt_for for d in drives))
+
+    def test_the_same_face_on_its_eye_line_is_zoomed_in_on(self):
+        h = self.h / 2
+        placed = [face(1, self.goal_x, self.eye_line + 0.12 * h, h, eye=self.eye_line)]
+        _, drives = self.run_for(placed)
+        self.assertEqual(drives[-1].zoom, 1)
+
+    def test_a_zoom_in_that_is_running_stops_when_the_face_nears_the_edge(self):
+        h = self.h / 2
+        t, drives = self.run_for([face(1, self.goal_x, self.eye_line + 0.12 * h, h, eye=self.eye_line)])
+        self.assertEqual(drives[-1].zoom, 1)
+        high = [face(1, self.goal_x, 0.10 + 0.12 * h, h, eye=0.10)]
+        for k in range(15, 20):
+            for _ in range(5):
+                t.observe(Detection(high, 20, k * 0.1, 16 / 9))
+            drive = t.step(k * 0.1)[0]
+        self.assertEqual(drive.zoom, 0)
+        self.assertFalse(t.zoom.moving)
+
+    def test_a_zoom_out_is_never_held(self):
+        big = [face(1, self.goal_x, 0.12, self.h * 2, eye=0.1)]
+        _, drives = self.run_for(big)
+        self.assertEqual(drives[-1].zoom, -1)
+
+    def test_the_zoom_goes_on_at_once_when_the_face_is_back_in(self):
+        h = self.h / 2
+        t, _ = self.run_for([face(1, self.goal_x, 0.10 + 0.12 * h, h, eye=0.10)], 5)
+        self.s.update({'delay': 5.0})
+        placed = [face(1, self.goal_x, self.eye_line + 0.12 * h, h, eye=self.eye_line)]
+        for _ in range(5):
+            t.observe(Detection(placed, 20, 0.6, 16 / 9))
+        self.assertEqual(t.step(0.6)[0].zoom, 1)
 
 
 class Pulses(unittest.TestCase):
@@ -685,28 +758,59 @@ class Pulses(unittest.TestCase):
         self.assertEqual(drive.pan, 1)
         self.assertEqual(drive.pan_for, follow.MIN_PULSE)
 
-    def test_a_zoom_that_moves_the_picture_too_teaches_nothing(self):
-        self.s.update({'max_zoom': 4})
-        self.scale = 0.5    # too small a face: the zoom runs with the pulse
-        t, drive, start = self.first_pulse(0.4)
-        self.assertEqual(t.zoom.moving, True)
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
-        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
+    def pulse_with_zoom(self, true_rate, k, ux=0.4, dead_zone=5.0):
+        """Learns from one pulse of a camera whose pan moves the picture
+        true_rate shorter sides per speed unit and second while a zoom made the
+        faces k times as big. Returns the rate learned for pan."""
+        self.s.update({'max_zoom': 4, 'dead_zone': dead_zone})
+        self.scale = 1.0
+        t, drive, start = self.first_pulse(ux)
+        went = drive.pan * true_rate * drive.pan_speed * drive.pan_for
+        # The zoom scales the picture about its middle, the pan then moves it.
+        x0 = self.goal_x + ux * 9 / 16
+        x2 = 0.5 + (x0 - 0.5) * k - went * 9 / 16
+        self.scale = k
+        self.see = lambda t, ux_, now, uy=0.0, x=x2: t.observe(
+            Detection([face(1, x, self.eye_line + 0.12 * self.h * k, self.h * k, eye=self.eye_line)], 20, now, 16 / 9))
+        try:
+            self.settle(t, 0.0, start, drive)
+        finally:
+            del self.see
+        return t.place.rate['pan']
 
-    def test_a_zoom_that_was_stopped_as_the_pulse_started_teaches_nothing(self):
-        self.s.update({'max_zoom': 4})
-        t = Tracker(self.s)
-        t.zoom.moving = True     # on its way, and the face now has the wanted size
-        before = dict(t.place.rate)
-        for k in range(30):
-            now = k * 0.1
-            self.see(t, 0.4, now)
-            drive, _, _ = t.step(now)
-            if drive.pan_for:
-                break
-        self.assertFalse(t.zoom.moving)
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, now, drive)
-        self.assertEqual(t.place.rate, before)
+    def test_the_rate_is_learned_while_a_zoom_runs_as_if_it_had_not(self):
+        without = self.pulse_with_zoom(0.5, 1.0)
+        for k in (1.15, 1.5):
+            self.assertAlmostEqual(self.pulse_with_zoom(0.5, k), without, places=2, msg=f"zoom {k}")
+        self.assertLess(without, follow.RATE_PRIOR)
+
+    def test_a_zoom_out_is_taken_out_too(self):
+        self.assertAlmostEqual(self.pulse_with_zoom(0.5, 0.8), self.pulse_with_zoom(0.5, 1.0), places=2)
+
+    def test_a_pulse_is_shorter_on_a_bigger_face_as_the_same_turn_moves_the_picture_further(self):
+        p = follow.Pulser()
+
+        def seconds(scale):
+            plan = p.plan(0.0, {'pan': 0.4, 'tilt': 0.0}, {'scale': scale}, {'pan': 1, 'tilt': 1}, 0.05,
+                          lambda error, top: 1)
+            return plan['pan'][2]
+        small, big = seconds(math.log(0.1)), seconds(math.log(0.2))
+        self.assertAlmostEqual(big, small / 2, places=3)
+
+    def test_what_a_pulse_measured_is_kept_for_the_size_it_was_measured_at(self):
+        p = follow.Pulser()
+        p.ref = math.log(0.1)
+        p.sent = (({'pan': 0.9, 'tilt': 0.0}, {'scale': math.log(0.2)}), {'pan': (1, 1, 0.5)})
+        p.until = p.least = 0.0
+        # On a face twice the reference size the picture went 0.5 in 0.5 s, a
+        # rate of 1.0, so on the reference size it goes half as fast.
+        p.learn(5.0, {'pan': 0.4}, {'scale': math.log(0.2)})
+        self.assertAlmostEqual(p.rate['pan'], follow.RATE_PRIOR + follow.RATE_SMOOTHING * (0.5 - follow.RATE_PRIOR))
+
+    def test_a_pulse_too_small_to_tell_from_the_zoom_teaches_nothing(self):
+        before = self.pulse_with_zoom(0.5, 1.0, ux=0.04, dead_zone=1.0)
+        self.assertNotEqual(before, follow.RATE_PRIOR, 'without a zoom even a small pulse teaches')
+        self.assertEqual(self.pulse_with_zoom(0.5, 1.5, ux=0.04, dead_zone=1.0), follow.RATE_PRIOR)
 
     def test_a_face_that_takes_over_during_a_pulse_teaches_nothing(self):
         t, drive, start = self.first_pulse(0.4)
