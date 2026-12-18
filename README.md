@@ -111,6 +111,7 @@ without letting it be changed.
   `VISCA_PORT`        `52381` / `5678`       Camera port, per protocol
   `VISCA_LOCAL_PORT`  `52381`                Local UDP port; Sony cameras reply to 52381
   `VISCA_FEEDBACK`    `1`                    `0` stops asking the camera for its position
+  `VISCA_REPLY_PORT`  `65000`                Port the camera answers from; a keep-open datagram goes there
   `LISTEN_HOST`       `0.0.0.0`              Web server bind address
   `LISTEN_PORT`       `5000`                 Web server port
   `CORS_ALLOWED_ORIGINS` same origin         Comma-separated origins allowed to open the socket
@@ -189,7 +190,7 @@ The camera holds still when no face is seen or the stream is down. The API is
   `/healthz`            GET                                        `ok`
   `/auth/login`, `/auth/callback`, `/auth/logout`  GET              sign-in, with `OIDC_ISSUER` only
 
-A Sony camera answers from port 65000 to port 52381 of the sender's address.
+A Sony camera answers from port 65000 (`VISCA_REPLY_PORT`) to port 52381 of the sender's address.
 The controller listens there, asks the camera for pan, tilt and zoom, and
 keeps the way back open with a datagram to port 65000. Where NAT keeps the
 answers from the pod, the pod log says "the camera does not answer" and

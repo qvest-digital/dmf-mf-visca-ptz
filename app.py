@@ -70,8 +70,9 @@ PACKET_GAP = 0.05
 # A Sony camera answers from its port 65000 to port 52381 of the sender's
 # address, not to the port the command came from. Behind NAT a reply is let
 # through only when the pod has sent to that port before, from the port the
-# reply goes to: the connection tracking then takes it for an answer.
-REPLY_PORT = 65000
+# reply goes to: the connection tracking then takes it for an answer. The
+# port was read off a capture of an SRG-300H; VISCA_REPLY_PORT sets another.
+REPLY_PORT = int(os.environ.get('VISCA_REPLY_PORT') or 65000)
 # Seconds between the position inquiries, and between the datagrams that keep
 # the reply path open (UDP tracking entries expire within 30 s unanswered).
 POLL_EVERY = 0.1
