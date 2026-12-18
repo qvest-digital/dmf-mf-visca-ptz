@@ -28,6 +28,7 @@ from store import Store
 # The pulses and the rates learned from them, to the pod's log.
 logging.getLogger('follow').setLevel(logging.INFO)
 logging.getLogger('follow').addHandler(logging.StreamHandler())
+log = logging.getLogger('follow')
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
@@ -66,6 +67,50 @@ LOG_LINES = 10000
 # packet closer than this has been seen not to take effect: the camera went on
 # moving until the next stop, a second later, and the face left the picture.
 PACKET_GAP = 0.05
+# A Sony camera answers from its port 65000 to port 52381 of the sender's
+# address, not to the port the command came from. Behind NAT a reply is let
+# through only when the pod has sent to that port before, from the port the
+# reply goes to: the connection tracking then takes it for an answer.
+REPLY_PORT = 65000
+# Seconds between the position inquiries, and between the datagrams that keep
+# the reply path open (UDP tracking entries expire within 30 s unanswered).
+POLL_EVERY = 0.1
+PUNCH_EVERY = 10.0
+# Seconds without a reply after which the camera is said not to answer.
+SILENT_AFTER = 3.0
+# With VISCA_FEEDBACK=0 the controller neither asks the camera where it is nor
+# listens for what it sends back.
+FEEDBACK = os.environ.get('VISCA_FEEDBACK', '1') != '0'
+
+
+def parse_sony(data):
+    """Reads a Sony VISCA over IP datagram: (payload type, sequence number,
+    VISCA payload), or None when it is not one."""
+    if len(data) < 8:
+        return None
+    kind = int.from_bytes(data[0:2], 'big')
+    length = int.from_bytes(data[2:4], 'big')
+    payload = data[8:8 + length]
+    if len(payload) != length:
+        return None
+    return kind, int.from_bytes(data[4:8], 'big'), payload
+
+
+def _signed(nibbles):
+    value = 0
+    for n in nibbles:
+        value = (value << 4) | (n & 0x0F)
+    return value - 0x10000 if value >= 0x8000 else value
+
+
+def parse_position(payload):
+    """The answer to an inquiry: {'pan', 'tilt'} for 90 50 followed by four
+    nibbles each, {'zoom'} for four nibbles alone, None for anything else."""
+    if len(payload) == 11 and payload[:2] == b'\x90\x50' and payload[-1] == 0xFF:
+        return {'pan': _signed(payload[2:6]), 'tilt': _signed(payload[6:10])}
+    if len(payload) == 7 and payload[:2] == b'\x90\x50' and payload[-1] == 0xFF:
+        return {'zoom': _signed(payload[2:6]) & 0xFFFF}
+    return None
 command_log = collections.deque(maxlen=LOG_LINES)
 
 
@@ -91,6 +136,11 @@ class ViscaController:
         # follower. Changed only with the camera lock held.
         self.origin = 'manual'
         self.last_packet = 0.0   # when the last Sony packet went out, to keep the camera's gap
+        # Where the camera says it is: pan, tilt and zoom in its own units, with
+        # the time each was read.
+        self.position = {'pan': None, 'tilt': None, 'zoom': None, 'pan_at': None, 'zoom_at': None}
+        self.replies = 0         # datagrams of the camera that were understood
+        self.reply_at = None
 
     @contextlib.contextmanager
     def sent_by(self, origin):
@@ -108,7 +158,7 @@ class ViscaController:
         hex_str = f"{val:04x}" 
         return bytes([int(c, 16) for c in hex_str])
 
-    def _send_raw(self, packet):
+    def _send_raw(self, packet, kind=b'\x01\x00', logged=True):
         if self.connection_type == 'sony_udp':
             wait = self.last_packet + PACKET_GAP - time.monotonic()
             if wait > 0:
@@ -122,12 +172,13 @@ class ViscaController:
                 # Sony VISCA over IP: payload type 0x0100 (VISCA command),
                 # payload length and a sequence number ahead of the VISCA bytes.
                 self.seq = (self.seq + 1) & 0xFFFFFFFF
-                header = b'\x01\x00' + len(packet).to_bytes(2, 'big') + self.seq.to_bytes(4, 'big')
-                self.sock.send(header + packet)
+                header = kind + len(packet).to_bytes(2, 'big') + self.seq.to_bytes(4, 'big')
+                self.sock.sendto(header + packet, self.peer)
             else:
                 return False
-            self._log(packet)
-            self.sent += 1
+            if logged:
+                self._log(packet)
+                self.sent += 1
             self.last_packet = time.monotonic()
             return True
         except Exception as e:
@@ -197,17 +248,81 @@ class ViscaController:
             # from being refused with ICMP where they do arrive.
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(('0.0.0.0', int(local_port)))
-            # Resolves the host once rather than on every packet.
-            self.sock.connect((ip, int(port)))
-            self.peer = (ip, int(port))
+            # Not connected: a connected socket takes datagrams only from the
+            # port it sends to, and the camera answers from another one.
+            self.peer = (socket.gethostbyname(ip), int(port))
             self.seq = 0
+            self.replies, self.reply_at = 0, None
+            self.position = {'pan': None, 'tilt': None, 'zoom': None, 'pan_at': None, 'zoom_at': None}
             # Control command RESET: the camera expects sequence numbers from 1 again.
-            self.sock.send(b'\x02\x00\x00\x01\x00\x00\x00\x00\x01')
+            self.sock.sendto(b'\x02\x00\x00\x01\x00\x00\x00\x00\x01', self.peer)
             self.connection_type = 'sony_udp'
             self.target = {'mode': 'sony_udp', 'ip': ip, 'port': int(port)}
+            if FEEDBACK:
+                socketio.start_background_task(self._read_replies, self.sock)
+                socketio.start_background_task(self._poll_position, self.sock)
             return True, f"Connected Sony VISCA over IP: {ip}:{port}"
         except Exception as e:
             return False, str(e)
+
+    def _read_replies(self, sock):
+        """Takes in what the camera sends back, from whichever port, until
+        this socket is closed or replaced."""
+        while self.sock is sock and sock.fileno() >= 0:
+            try:
+                data, source = sock.recvfrom(2048)
+            except (OSError, EOFError):
+                return
+            if source[0] != self.peer[0]:
+                continue
+            frame = parse_sony(data)
+            if frame is None:
+                continue
+            position = parse_position(frame[2])
+            if position is None:
+                continue
+            now = time.monotonic()
+            if self.replies == 0:
+                log.info("the camera answers: %s", position)
+            self.replies += 1
+            self.reply_at = now
+            self.position.update(position)
+            if 'pan' in position:
+                self.position['pan_at'] = now
+            else:
+                self.position['zoom_at'] = now
+
+    def _poll_position(self, sock):
+        """Asks for pan, tilt and zoom, and keeps the way back for the answers
+        open, for as long as this socket is the camera's link."""
+        started = punched = time.monotonic()
+        warned = False
+        self._punch(sock)
+        while self.sock is sock and sock.fileno() >= 0:
+            now = time.monotonic()
+            if now - punched >= PUNCH_EVERY:
+                self._punch(sock)
+                punched = now
+            silent = now - (self.reply_at or started) > SILENT_AFTER
+            if silent and not warned:
+                log.info("the camera does not answer: no reply for %.0f s", SILENT_AFTER)
+            warned = silent
+            try:
+                with lock:
+                    if self.sock is sock and self.connection_type == 'sony_udp':
+                        self._send_raw(b'\x81\x09\x06\x12\xff', kind=b'\x01\x10', logged=False)
+                        self._send_raw(b'\x81\x09\x04\x47\xff', kind=b'\x01\x10', logged=False)
+            except OSError:
+                pass
+            socketio.sleep(POLL_EVERY)
+
+    def _punch(self, sock):
+        """A datagram from the port the answers go to, to the port they come
+        from, so that tracking along the way lets them in."""
+        try:
+            sock.sendto(b'\x00', (self.peer[0], REPLY_PORT))
+        except OSError:
+            pass
 
     def connect_tcp(self, ip, port=5678):
         self._reset()

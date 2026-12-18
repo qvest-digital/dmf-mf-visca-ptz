@@ -5,6 +5,8 @@ import time
 import unittest
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera unless a test asks for them
 import follow
 from follow import Detection, Face
 

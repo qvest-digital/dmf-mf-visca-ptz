@@ -110,8 +110,18 @@ Decisions that look odd and are deliberate:
 a 32-bit sequence number, then the VISCA bytes. `connect_sony_udp` sets the
 sequence to 0 and sends a control RESET (`02 00 00 01 00 00 00 00 01`), after
 which the camera expects numbers from 1. Serial and TCP send bare VISCA and run
-`init_camera` on connect. Nothing reads the camera's replies. Pan and tilt
-speeds are 1 to 24 and 1 to 20.
+`init_camera` on connect. Pan and tilt speeds are 1 to 24 and 1 to 20.
+
+Sony UDP is the one link that reads replies. The socket is bound to 52381 and
+not connected: the camera answers from its port 65000 to port 52381 of the
+sender's address, and a connected socket would drop that. `_read_replies`
+parses position answers into `ptz.position` (pan and tilt signed 16 bit,
+zoom), `_poll_position` asks for them every `POLL_EVERY` as payload type
+`0110` inquiries that are not in the command log, and every `PUNCH_EVERY` sends
+a datagram from 52381 to the camera's port 65000, so that NAT tracking takes
+the answers for replies to it. Whether they arrive is logged once: "the camera
+answers" or "the camera does not answer". `VISCA_FEEDBACK=0` turns the asking
+and listening off.
 
 ## Access control
 
@@ -163,8 +173,7 @@ carry a comment saying what they mean.
 
 ## What was sent to the camera
 
-The camera does not answer VISCA-over-IP traffic, so the only record of a
-command is the app's own log: the last 10000 commands sent, newest last, each
+The app's own log is the record of what was sent: the last 10000 commands sent, newest last, each
 with a UTC time to the millisecond, its origin (`auto` for what the follower
 sent, `manual` for everything else), the sequence number and the hex bytes. The
 origin is `ptz.origin`, set by `ptz.sent_by('auto')` around the follower's

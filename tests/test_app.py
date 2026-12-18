@@ -7,6 +7,8 @@ import unittest
 from unittest import mock
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera unless a test asks for them
 app.store.path = None  # the tests keep no settings file
 
 
