@@ -62,6 +62,10 @@ def from_percent(percent, top):
 # The last commands sent to the camera, newest last, kept in memory only:
 # what was sent when is what explains a camera that did not move.
 LOG_LINES = 10000
+# Seconds between two packets to a Sony camera. A stop that follows another
+# packet closer than this has been seen not to take effect: the camera went on
+# moving until the next stop, a second later, and the face left the picture.
+PACKET_GAP = 0.05
 command_log = collections.deque(maxlen=LOG_LINES)
 
 
@@ -86,6 +90,7 @@ class ViscaController:
         # Who is sending, as the log shows it: a person at the controls or the
         # follower. Changed only with the camera lock held.
         self.origin = 'manual'
+        self.last_packet = 0.0   # when the last Sony packet went out, to keep the camera's gap
 
     @contextlib.contextmanager
     def sent_by(self, origin):
@@ -104,6 +109,10 @@ class ViscaController:
         return bytes([int(c, 16) for c in hex_str])
 
     def _send_raw(self, packet):
+        if self.connection_type == 'sony_udp':
+            wait = self.last_packet + PACKET_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
         try:
             if self.connection_type == 'serial' and self.ser:
                 self.ser.write(packet)
@@ -119,6 +128,7 @@ class ViscaController:
                 return False
             self._log(packet)
             self.sent += 1
+            self.last_packet = time.monotonic()
             return True
         except Exception as e:
             print(f"TX Raw Error: {e}")
@@ -506,7 +516,7 @@ class Follower:
 
     REFRESH = 1.0  # seconds after which an unchanged drive is sent again
     ZOOM_REFRESH = 0.25  # the same for a zoom in motion
-    ZOOM_GAP = 0.04  # seconds between a pan/tilt packet and the zoom after it
+    STOP_AGAIN = 0.15  # seconds after the stop of a pulse at which it is sent once more
 
     def __init__(self):
         self.settings = follow.Settings()
@@ -657,6 +667,10 @@ class Follower:
             drive, state, wait = follow.Drive(), 'no_stream', None
         else:
             drive, state, wait = self.tracker.step(now)
+        if state == 'no_face' and self.state != 'no_face':
+            # The face is gone, so the camera is not left to a move it was
+            # told to make for it until the next refresh.
+            self.last_pt = None
         self.drive, self.state, self.wait = drive, state, wait
         try:
             self._send(drive, now)
@@ -692,9 +706,6 @@ class Follower:
                 zoom_due = now - self.zoom_sent_at >= (self.ZOOM_REFRESH if zoom[0] else self.REFRESH)
                 send_zoom = zoom != self.last_zoom or zoom_due
             if send_zoom:
-                if moved:
-                    # Behind a pan/tilt packet at once, a zoom has gone unheeded.
-                    socketio.sleep(self.ZOOM_GAP)
                 ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[zoom[0]], zoom[1])
                 self.last_zoom, self.zoom_sent_at, sent = zoom, now, True
             if sent:
@@ -725,8 +736,11 @@ class Follower:
                     return
                 pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
                 ptz.move_raw(pan, tilt, drive.pan_speed, drive.tilt_speed)
-        with lock:
+        # Sent once more: a stop the camera did not heed leaves it moving.
+        socketio.sleep(self.STOP_AGAIN)
+        with lock, ptz.sent_by('auto'):
             if self.pulse is token:
+                ptz.move_raw(0, 0, drive.pan_speed, drive.tilt_speed)
                 self.pulse = None
 
     def ensure_loop(self):

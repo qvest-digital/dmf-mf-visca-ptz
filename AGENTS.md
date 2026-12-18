@@ -44,9 +44,12 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
    passed, and starts a pulse, whose stop a background task sends (`_pulse`),
    skipping the refresh while one runs. Zoom is refreshed every 0.25 s while
-   moving. A zoom packet that goes out in the same tick as a pan/tilt packet
-   waits `ZOOM_GAP` behind it. A send that reaches nobody raises `OSError`
-   and `disable()`s following.
+   moving. A Sony packet waits until `PACKET_GAP` after the one before (in
+   `_send_raw`): a stop that followed another packet closer than that did not
+   take effect and the camera moved on until the next refresh, a second later,
+   which took the face out of the picture. The stop of a pulse is sent twice
+   (`STOP_AGAIN`), and a face lost has the camera stopped at once. A send that
+   reaches nobody raises `OSError` and `disable()`s following.
 
 Decisions that look odd and are deliberate:
 
@@ -61,9 +64,18 @@ Decisions that look odd and are deliberate:
   judged for `SETTLE` after it, nor while the picture still moves (`STILL`
   over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
   the picture went (`Pulser.learn`), per axis, one measurement moving it by at
-  most `RATE_STEP`. A pulse during which the zoom runs or the ids of the
-  followed faces change teaches nothing, as the picture then moves for other reasons. Every
-  pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
+  most `RATE_STEP`. A zoom scales the picture about its middle, so what it
+  alone would have moved is taken out of the pulse's distance (`zoomed_errors`,
+  from the smoothed ln face height, `Tracker.scale`); under `LEARN_MIN_MOVE`
+  of expected movement such a pulse teaches nothing, as the zoom's noise is
+  as big, and neither does one during which the ids of the followed faces
+  change. A pulse that moved the picture by less than `LEARN_MIN_SHARE` of
+  what it should teaches nothing either: a camera at the end of its range
+  looks like one that is slow, and the rate learned from it made every later
+  pulse the longest allowed (`MAX_PULSE`) and far too long once the camera
+  could move again. The rate is capped at `RATE_CEIL`; it is not scaled with
+  the zoom, as measured rates were the same at face heights of 0.25 and 0.44. Every pulse and every rate learned goes to the pod log (logger `follow`), and so does a face lost, once, with the box
+  it was last seen in: a coordinate below 0 or above 1 is the side it left by. A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
 - The distance is measured in shorter sides of the frame
   (`Detection.aspect`), so the dead zone is a circle in pixels for any frame
@@ -73,6 +85,11 @@ Decisions that look odd and are deliberate:
   inside half the tolerance, early by `closing rate * lag` (`LAG` plus
   detector latency), never above `STOP_BELOW` of the tolerance. Its tolerance
   is the dead zone setting, on ln of the size ratio.
+- A zoom in is held (`fits_after`, `EDGE_AHEAD`, `EDGE_MARGIN`) while the
+  followed faces' box would leave the picture after a zoom of the smaller of
+  `EDGE_AHEAD` and the factor still to do: a zoom carries a face away from the
+  middle faster than a tilt follows. The zoom axis is reset, so a zoom running
+  is stopped, and it starts again without the delay. A zoom out is never held.
 - No face, or a detection older than `STALE` (1 s), resets all axes and drives
   nothing.
 - `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in

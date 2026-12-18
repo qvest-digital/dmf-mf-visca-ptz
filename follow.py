@@ -81,11 +81,32 @@ STILL_FOR = 0.2
 # however small it is, and the shortest one a higher speed may make.
 MIN_PULSE = 0.03
 TARGET_PULSE = 0.15
-MAX_PULSE = 2.0
+MAX_PULSE = 1.0
 # Weight of a measured rate in the estimate, and how far one measurement may
 # move it, as a factor.
 RATE_SMOOTHING = 0.5
 RATE_STEP = 2.0
+# A pulse that moved the picture by less than this share of what it should
+# have teaches nothing: the camera is at the end of its range, or something
+# holds it, and a rate learned from that makes every later pulse far too long.
+LEARN_MIN_SHARE = 0.25
+# The rate is kept below this, so that no run of odd measurements makes a
+# pulse more than a few times too short.
+RATE_CEIL = RATE_PRIOR * 4
+# A zoom moves the picture too, which a measured rate has to be freed of: the
+# measurement is noisy by about the zoom's own size, so while a zoom ran, only
+# a pulse that should move the picture by this much, in shorter sides, teaches
+# anything, and a zoom smaller than ZOOM_NEGLIGIBLE, as a ln of the size ratio,
+# is not corrected for at all.
+LEARN_MIN_MOVE = 0.05
+ZOOM_NEGLIGIBLE = 0.02
+# A zoom in carries a face away from the middle of the picture faster than a
+# tilt can follow, so it is held while a zoom of this factor, the most it may
+# get ahead of the pan and tilt by, would put the face box out of the picture,
+# less EDGE_MARGIN as a share of it on every side. A smaller zoom still to do
+# is the factor instead.
+EDGE_AHEAD = 1.25
+EDGE_MARGIN = 0.02
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 
@@ -305,6 +326,24 @@ class Axis:
         return None if self.since is None or self.moving else max(0.0, delay - (now - self.since))
 
 
+def zoomed_errors(scene, zoomed):
+    """The errors a picture would show after a zoom alone changed the size of
+    what it shows by ln zoomed: a zoom scales everything about the middle of
+    the frame. scene holds the position, the goal and the frame's aspect."""
+    k = math.exp(zoomed)
+    x = 0.5 + (scene['x'] - 0.5) * k
+    y = 0.5 + (scene['eye_y'] - 0.5) * k
+    return {'pan': (x - scene['goal_x']) * max(scene['aspect'], 1.0),
+            'tilt': (y - scene['goal_y']) * max(1.0 / scene['aspect'], 1.0)}
+
+
+def fits_after(extent, factor):
+    """True when a box (left, top, right, bottom, in fractions of the picture)
+    is still inside it, less EDGE_MARGIN, once a zoom has made it factor times
+    as big about the middle of the frame."""
+    return all(EDGE_MARGIN <= 0.5 + (edge - 0.5) * factor <= 1 - EDGE_MARGIN for edge in extent)
+
+
 class Pulser:
     """Plans the pan and tilt pulses. A pulse starts once the distance from
     the goal has stayed above the dead zone for the delay, runs for as long as
@@ -316,7 +355,7 @@ class Pulser:
     def __init__(self):
         self.since = None
         self.busy_until = None
-        self.sent = None      # (error before, {axis: (direction, speed, seconds)}) of the pulse settling
+        self.sent = None      # (picture before, {axis: (direction, speed, seconds)}) of the pulse settling
         self.least = self.until = None    # the earliest and the latest time the settling ends
         self.trail = []       # (time, errors) while settling
         self.disturbed = False   # something else moved the picture while it settled
@@ -330,10 +369,10 @@ class Pulser:
         return self.busy_until is not None and now < self.busy_until
 
     def disturb(self):
-        """Something other than the pulse moves the picture while it settles:
-        a zoom shifts every face away from the middle, and another face
-        changes the error at once. What the picture went is then not the
-        pulse's doing and teaches nothing."""
+        """Something other than the pulse moves the picture while it settles
+        and cannot be told from it: another face changes the error at once.
+        What the picture went is then not the pulse's doing and teaches
+        nothing. A zoom is not this, as its share is known and taken out."""
         if self.sent is not None:
             self.disturbed = True
 
@@ -352,29 +391,42 @@ class Pulser:
         self.busy_until = now + 0.05
         return True
 
-    def learn(self, now, errors):
+    def learn(self, now, errors, scene):
         """errors is {axis: error} once the settling is over: the distance the
-        picture went towards the goal, over the speed and time it ran for."""
+        picture went towards the goal, over the speed and time it ran for.
+        scene is the picture now, as scene_at() takes it; where a zoom went in
+        the meantime, the error it alone would have left is the one the
+        pulse's distance is measured from."""
         if self.sent is None:
             return
         if self.settling(now, errors):
             return
-        before, plan = self.sent
+        (before, scene_before), plan = self.sent
         self.sent, self.trail = None, []
         if self.disturbed:
-            log.info("settled, rates kept: a zoom or another face moved the picture as well")
+            log.info("settled, rates kept: another face moved the picture as well")
             return
+        zoomed = scene['scale'] - scene_before['scale']
+        if abs(zoomed) > ZOOM_NEGLIGIBLE:
+            before = zoomed_errors(scene_before, zoomed)
         for axis, (direction, speed, seconds) in plan.items():
             went = direction * (before[axis] - errors[axis])
+            if abs(zoomed) > ZOOM_NEGLIGIBLE and self.rate[axis] * speed * seconds < LEARN_MIN_MOVE:
+                log.info("settled, %s rate kept: too small a pulse to tell from the zoom", axis)
+                continue
             if went <= 0:
                 # It did not come closer, or the face moved: nothing to learn.
                 log.info("settled: %s %.3f -> %.3f, did not come closer, rate stays %.3f",
                          axis, before[axis], errors[axis], self.rate[axis])
                 continue
-            measured = went / (seconds * speed)
             old = self.rate[axis]
+            if went < LEARN_MIN_SHARE * old * seconds * speed:
+                log.info("settled: %s %.3f -> %.3f, barely moved, rate stays %.3f",
+                         axis, before[axis], errors[axis], old)
+                continue
+            measured = went / (seconds * speed)
             measured = min(max(measured, old / RATE_STEP), old * RATE_STEP)
-            self.rate[axis] = old + RATE_SMOOTHING * (measured - old)
+            self.rate[axis] = min(old + RATE_SMOOTHING * (measured - old), RATE_CEIL)
             log.info("settled: %s %.3f -> %.3f, rate %.3f -> %.3f per speed unit and second",
                      axis, before[axis], errors[axis], old, self.rate[axis])
 
@@ -389,24 +441,25 @@ class Pulser:
             self.since = now
         return now - self.since >= delay
 
-    def plan(self, now, errors, tops, tolerance, speed_for):
+    def plan(self, now, errors, scene, tops, tolerance, speed_for):
         """Starts a pulse towards the goal on every axis that is far enough
         off; returns {axis: (direction, speed, seconds)}."""
         plan = {}
         for axis, error in errors.items():
             if abs(error) <= tolerance * AXIS_SHARE:
                 continue
+            rate = self.rate[axis]
             need = PULSE_GAIN * abs(error)
             # More speed only while the pulse stays long enough to time.
-            speed = max(1, min(speed_for(error, tops[axis]), int(need / (self.rate[axis] * TARGET_PULSE))))
-            seconds = need / (self.rate[axis] * speed)
+            speed = max(1, min(speed_for(error, tops[axis]), int(need / (rate * TARGET_PULSE))))
+            seconds = need / (rate * speed)
             plan[axis] = (1 if error > 0 else -1, speed, min(max(seconds, MIN_PULSE), MAX_PULSE))
         self.since = None
         if plan:
             for axis, (direction, speed, seconds) in plan.items():
                 log.info("pulse: %s %+d, speed %d for %.3f s, error %.3f, rate %.3f",
                          axis, direction, speed, seconds, errors[axis], self.rate[axis])
-            self.sent, self.disturbed = (dict(errors), plan), False
+            self.sent, self.disturbed = ((dict(errors), scene), plan), False
             seconds = max(sec for _, _, sec in plan.values())
             self.busy_until = self.least = now + seconds + SETTLE
             self.until, self.trail = now + seconds + SETTLE_MAX, []
@@ -426,16 +479,22 @@ class Tracker:
         self.aspect = 1.0
         self.followed = None
         self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
+        self.scale = None     # smoothed ln of the followed faces' height, what a zoom changes
+        self.extent = None    # box around the followed faces, (left, top, right, bottom)
+        self.held = False     # a zoom in was held last step, as the face would leave the picture
         self.faces = []
         self.latency_ms = None
         self.received = None
         self.chosen = ()
         self.ids = None       # the ids of the followed faces, to see one join or leave
+        self.last_box = None  # where the followed faces were last seen, for the log of a loss
 
     def reset(self):
         for axis in (self.place, self.zoom):
             axis.reset()
         self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
+        self.scale = self.extent = self.last_box = None
+        self.held = False
 
     def _choose(self, faces):
         if self.s.mode == 'all':
@@ -455,7 +514,8 @@ class Tracker:
         faces = [f for f in detection.faces if f.confidence >= self.s.min_confidence]
         if not faces:
             self.chosen = ()
-            self.seen = self.ids = None
+            self._lost(f"no face in the detection ({len(detection.faces)} below the confidence)")
+            self.seen = self.ids = self.scale = self.extent = None
             return
         chosen = self._choose(faces)
         self.chosen = tuple(id(f) for f in chosen)
@@ -482,22 +542,46 @@ class Tracker:
                          (eye_line - margin) / max(above, 1e-6),
                          (1 - margin - eye_line) / max(below, 1e-6))
         size = math.log(factor)
+        scale = math.log(sum(f.h for f in chosen) / len(chosen))
+        self.extent = (min(f.left for f in chosen), min(f.top for f in chosen),
+                       max(f.right for f in chosen), max(f.bottom for f in chosen))
+        self.last_box = (self.extent, sum(f.h for f in chosen) / len(chosen))
         if self.seen is None:
             self.seen = (x, eye_y, size)
+            self.scale = scale
         else:
             a = SMOOTHING
             px, py, pz = self.seen
             self.seen = (px + a * (x - px), py + a * (eye_y - py), pz + a * (size - pz))
+            self.scale += a * (scale - self.scale)
 
     def goal(self):
         _, height, eye_line, x = SHOTS[self.s.shot]
         return {'x': x, 'y': eye_line, 'h': height}
+
+    def _lost(self, why):
+        """Logs once where the followed faces were last seen, which says on
+        which side of the picture a face went and how big it was."""
+        if self.last_box is None:
+            return
+        (left, top, right, bottom), height = self.last_box
+        self.last_box = None
+        log.info("face lost: %s; last seen left %.2f top %.2f right %.2f bottom %.2f, height %.3f",
+                 why, left, top, right, bottom, height)
+
+    def scene(self):
+        """The picture as the pulses measure a zoom's share of it."""
+        goal = self.goal()
+        return {'x': self.seen[0], 'eye_y': self.seen[1], 'scale': self.scale,
+                'goal_x': goal['x'], 'goal_y': goal['y'], 'aspect': self.aspect}
 
     def step(self, now):
         """Returns (Drive, state, wait): state is no_face, waiting, moving or
         in_position, and wait the seconds left before a pending move starts."""
         s = self.s
         if self.seen is None or self.received is None or now - self.received > STALE:
+            if self.seen is not None and self.received is not None:
+                self._lost(f"no detection for {now - self.received:.1f} s")
             self.place.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         x, eye_y, size = self.seen
@@ -519,23 +603,27 @@ class Tracker:
         # that waited a second each time would only nudge in between.
         delay = 0.0 if self.zoom.moving else s.delay
         errors = {'pan': ux, 'tilt': uy}
-        self.place.learn(now, errors)
+        self.place.learn(now, errors, self.scene())
         placing = self.place.busy(now)
         # Outside the circle both axes work towards it, but an axis that is
         # already close in leaves its error alone instead of nudging at speed 1.
         plan = {}
         if self.place.update(distance, tolerance, delay, now):
-            plan = self.place.plan(now, errors, {'pan': s.max_pan, 'tilt': s.max_tilt}, tolerance,
+            plan = self.place.plan(now, errors, self.scene(), {'pan': s.max_pan, 'tilt': s.max_tilt}, tolerance,
                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
-        zoom_ran = self.zoom.moving   # it takes a moment to stop once told to
+        # A zoom in multiplies how far the face is from the middle, so it is
+        # held while it would put the face out of the picture, and goes on as
+        # soon as the pan and tilt have brought it in again.
+        hold = size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
         if s.max_zoom < 0:
             self.zoom.reset()
             zoom = False
+        elif hold:
+            self.zoom.reset()
+            zoom = False
         else:
-            zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan else delay, now, lag)
-
-        if zoom or zoom_ran:
-            self.place.disturb()
+            zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan or self.held else delay, now, lag)
+        self.held = hold
 
         drive = Drive()
         if 'pan' in plan:
