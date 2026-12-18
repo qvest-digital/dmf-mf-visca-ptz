@@ -387,6 +387,13 @@ class ViscaController:
 
         self.send_visca(b'\x01\x06\x01' + bytes([p, t, dir_byte(pan_dir), dir_byte(tilt_dir)]))
 
+    def move_absolute(self, pan, tilt, pan_speed, tilt_speed):
+        """Goes to a pan and tilt position, in the camera's own units, and stops there."""
+        p = max(1, min(24, int(pan_speed)))
+        t = max(1, min(20, int(tilt_speed)))
+        self.send_visca(b'\x01\x06\x02' + bytes([p, t]) + self._to_nibbles(int(pan) & 0xFFFF)
+                        + self._to_nibbles(int(tilt) & 0xFFFF))
+
     def zoom(self, action, z_override=None):
         z = int(z_override) if z_override is not None else self.zoom_speed
         z = max(0, min(7, z))
@@ -776,13 +783,24 @@ class Follower:
                 ptz.zoom('stop')
             self.last_pt = self.last_zoom = None
 
+    def closed_loop(self):
+        """True when pan and tilt go by the position the camera reports, which
+        only a Sony camera over UDP gives."""
+        return FEEDBACK and ptz.connection_type == 'sony_udp'
+
+    def position(self):
+        pos = ptz.position
+        if pos['pan'] is None or pos['tilt'] is None or pos['pan_at'] is None:
+            return None
+        return {'pan': pos['pan'], 'tilt': pos['tilt'], 'at': pos['pan_at']}
+
     def tick(self, now):
         if not self.enabled:
             return
         if self.stream_state != 'connected':
             drive, state, wait = follow.Drive(), 'no_stream', None
         else:
-            drive, state, wait = self.tracker.step(now)
+            drive, state, wait = self.tracker.step(now, self.position(), self.closed_loop())
         if state == 'no_face' and self.state != 'no_face':
             # The face is gone, so the camera is not left to a move it was
             # told to make for it until the next refresh.
@@ -804,8 +822,13 @@ class Follower:
                 raise OSError("camera not connected")
             before, sent = ptz.sent, False
             moved = False
-            pulsing = self.pulse is not None and now < self.pulse_end
-            if drive.pan_for or drive.tilt_for:
+            # A step to a position ends itself, which a stop would cut short.
+            pulsing = (self.pulse is not None and now < self.pulse_end) or \
+                (self.closed_loop() and self.tracker.aim.busy(now))
+            if drive.to is not None:
+                ptz.move_absolute(*drive.to, drive.pan_speed, drive.tilt_speed)
+                self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), now, True, True
+            elif drive.pan_for or drive.tilt_for:
                 self._pulse(drive, now)
                 # The pulse ends itself, so the idle drives that follow are no change.
                 self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), now, True, True
@@ -888,6 +911,7 @@ class Follower:
             'drive': {'pan': d.pan, 'tilt': d.tilt, 'zoom': d.zoom,
                       'pan_speed': d.pan_speed, 'tilt_speed': d.tilt_speed, 'zoom_speed': d.zoom_speed},
             'view': self.tracker.view(),
+            'position': {k: ptz.position[k] for k in ('pan', 'tilt', 'zoom')} if self.closed_loop() else None,
         }
 
 

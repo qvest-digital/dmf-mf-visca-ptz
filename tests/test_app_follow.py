@@ -3,6 +3,7 @@ import socket
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 import app
 
@@ -74,6 +75,48 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertLessEqual(pan[0][4], 8)
         self.assertEqual(pan[-1][6:8], b'\x03\x03')  # the pulse is over and stopped by us
 
+    def aim(self, pan=0, tilt=0, at=0.0):
+        """The camera answering from this position, with FEEDBACK on."""
+        patcher = unittest.mock.patch.object(app, 'FEEDBACK', True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        app.ptz.position.update(pan=pan, tilt=tilt, pan_at=at)
+
+    def test_with_the_cameras_position_a_step_goes_to_an_absolute_position(self):
+        self.aim()
+        for now in (0.0, 0.5, 1.2):
+            self.see(0.9, now)
+            app.ptz.position['pan_at'] = now
+            self.f.tick(now)
+        absolute = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 02')]
+        self.assertEqual(len(absolute), 1)
+        # 81 01 06 02 VV WW then four nibbles of pan and four of tilt.
+        pan = sum(n << (4 * (3 - i)) for i, n in enumerate(absolute[0][6:10]))
+        self.assertEqual(pan, follow.PROBE_COUNTS)
+        self.assertEqual(absolute[0][10:14], bytes(4), "tilt is inside the dead zone and stays")
+
+    def test_with_the_cameras_position_no_stop_cuts_a_step_short(self):
+        self.aim()
+        for now in (0.0, 0.5, 1.2):
+            self.see(0.9, now)
+            app.ptz.position['pan_at'] = now
+            self.f.tick(now)
+        self.packets()
+        for now in (2.5, 3.5, 4.5):
+            self.see(0.9, now)
+            app.ptz.position['pan_at'] = now
+            self.f.tick(now)
+        self.assertEqual([p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')], [])
+
+    def test_without_the_cameras_position_nothing_pans_or_tilts(self):
+        self.aim()
+        app.ptz.position.update(pan=None, tilt=None, pan_at=None)
+        for now in (0.0, 0.5, 1.2, 2.0):
+            self.see(0.9, now)
+            self.f.tick(now)
+        self.assertEqual(self.f.state, 'no_position')
+        self.assertEqual([p for p in self.packets() if p[1:4] in (bytes.fromhex('01 06 02'), bytes.fromhex('01 06 01')) and p[6:8] != b'\x03\x03'], [])
+
     def moves(self):
         return [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
 
@@ -144,7 +187,7 @@ class FollowingTheCamera(unittest.TestCase):
 
     def test_a_zoom_in_motion_is_repeated_four_times_a_second_and_a_stop_every_second(self):
         drive = [follow.Drive(zoom=1, zoom_speed=1)]
-        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+        self.f.tracker.step = lambda now, *a: (drive[0], 'following', None)
         zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
         for now in (0.0, 0.1, 0.3, 0.4, 0.6):
             self.f.tick(now)
@@ -157,7 +200,7 @@ class FollowingTheCamera(unittest.TestCase):
     def test_with_zoom_off_the_camera_zoom_is_left_alone_but_a_zoom_in_motion_is_stopped_once(self):
         self.f.settings.update({'max_zoom': -1})
         drive = [follow.Drive(zoom=1, zoom_speed=1)]
-        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+        self.f.tracker.step = lambda now, *a: (drive[0], 'following', None)
         zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
         for now in (0.0, 0.5, 1.5):
             self.f.tick(now)
@@ -172,14 +215,14 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
 
     def test_a_zoom_follows_a_pan_in_the_same_tick_with_a_gap(self):
-        self.f.tracker.step = lambda now: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
+        self.f.tracker.step = lambda now, *a: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
         self.f.tick(0.0)
         self.assertEqual([p[1:4] for p in self.packets()],
                          [bytes.fromhex('01 06 01'), bytes.fromhex('01 04 07')])
 
     def test_a_drive_that_predates_switching_zoom_off_is_sent_as_a_stop(self):
         drive = follow.Drive(zoom=1, zoom_speed=1)
-        self.f.tracker.step = lambda now: (drive, 'following', None)
+        self.f.tracker.step = lambda now, *a: (drive, 'following', None)
         self.f.tick(0.0)
         self.f.settings.update({'max_zoom': -1})
         self.f.tick(0.1)
@@ -221,7 +264,7 @@ class FollowingTheCamera(unittest.TestCase):
         # The loop computes its drive outside the lock. If following is
         # switched off in between, the stale drive must not reach the camera,
         # or a zoom started after the stop packets would never end.
-        def step(now):
+        def step(now, *a):
             self.f.disable()
             return follow.Drive(zoom=-1, zoom_speed=5), 'following', None
 

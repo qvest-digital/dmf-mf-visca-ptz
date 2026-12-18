@@ -51,6 +51,17 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
    (`STOP_AGAIN`), and a face lost has the camera stopped at once. A send that
    reaches nobody raises `OSError` and `disable()`s following.
 
+With a Sony camera over UDP whose position is read back (`Follower.closed_loop`),
+pan and tilt go by position (`Aimer`) and the pulse timing below is not used.
+A step goes to `position + error * k / face height`, where `k` is the counts
+a face's height spans, learned per axis, sign included, from what each step
+did to the picture; the first step is a probe of `PROBE_COUNTS`, doubled while
+too small to show. It is sent as an absolute move (`ViscaController.move_absolute`),
+which the camera ends itself, and judged once the position has arrived or
+stood still and `PICTURE_LAG` has passed. A stop must not be sent while a step
+runs (`Follower._send`). Without a position nothing pans or tilts and the
+state is `no_position`.
+
 Decisions that look odd and are deliberate:
 
 - Pan and tilt are timed pulses (`Pulser`), not a move that waits for the

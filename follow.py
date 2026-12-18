@@ -109,6 +109,34 @@ EDGE_AHEAD = 1.25
 EDGE_MARGIN = 0.02
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
+# With the camera's position read back, pan and tilt go to an absolute position
+# computed from where the picture shows the face, one step at a time: the camera
+# ends its own move, so nothing is timed. A step is judged once the camera has
+# stopped and the picture has had PICTURE_LAG seconds to show it.
+# How far an axis goes, in the camera's position units, before it is known how
+# far one picture side is: the direction of the camera's counting is learned
+# from what it does to the picture.
+PROBE_COUNTS = 60
+# A probe too small to show in the picture doubles for the next one, this many times at the most.
+PROBE_DOUBLINGS = 5
+# Share of the distance to the goal a step covers.
+STEP_GAIN = 0.85
+# A move has arrived within this many counts of its target, or when the position
+# changed by fewer than STATIONARY counts over STATIONARY_FOR seconds, and is
+# given up on after MOVE_MAX seconds.
+ARRIVED = 4
+STATIONARY = 3
+STATIONARY_FOR = 0.3
+MOVE_MAX = 6.0
+PICTURE_LAG = 0.8
+# One measurement of the counts per picture side may change the estimate by this
+# factor, with this weight; below the smallest move and picture change it teaches nothing.
+SCALE_STEP = 3.0
+SCALE_SMOOTHING = 0.5
+LEARN_MIN_COUNTS = 10
+LEARN_MIN_ERROR = 0.04
+# The camera's position is read this old at the most, in seconds.
+POSITION_STALE = 1.0
 
 
 class Settings:
@@ -269,17 +297,20 @@ class Drive:
     """What the camera should do now: directions are -1, 0 or 1 in picture
     terms (pan right and tilt down are positive, tele is positive)."""
 
-    def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0, pan_for=None, tilt_for=None):
+    def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0, pan_for=None, tilt_for=None,
+                 to=None):
         self.pan, self.tilt, self.zoom = pan, tilt, zoom
         # Seconds a pan or tilt runs before it is stopped; None is until told otherwise.
         self.pan_for, self.tilt_for = pan_for, tilt_for
+        # (pan, tilt) position to go to, in the camera's units, instead of a move.
+        self.to = to
         self.pan_speed = pan_speed if pan else 1
         self.tilt_speed = tilt_speed if tilt else 1
         self.zoom_speed = zoom_speed if zoom else 0
 
     def key(self):
         return (self.pan, self.tilt, self.zoom, self.pan_speed, self.tilt_speed, self.zoom_speed,
-                self.pan_for, self.tilt_for)
+                self.pan_for, self.tilt_for, self.to)
 
     def idle(self):
         return not (self.pan or self.tilt or self.zoom)
@@ -469,6 +500,121 @@ class Pulser:
         return None if self.since is None or self.busy(now) else max(0.0, delay - (now - self.since))
 
 
+class Aimer:
+    """Pan and tilt by the camera's own position. A step goes to the absolute
+    position the picture says the face is at: the position now, plus the error
+    times the counts per picture side. That scale is the counts a face's height
+    spans (k) over the face's height in the picture, as a face is the same size
+    whatever the zoom; it is learned from what each step did to the picture,
+    sign included. The camera ends the move itself, so there is nothing to time
+    and nothing to overshoot but the scale, which the next step corrects."""
+
+    def __init__(self):
+        self.k = {'pan': None, 'tilt': None}   # counts a face's height spans, signed
+        self.sign = {'pan': 1, 'tilt': -1}     # the guess for the first step: pan right and tilt up count up
+        self.probe = {'pan': PROBE_COUNTS, 'tilt': PROBE_COUNTS}
+        self.move = None       # the step in progress
+        self.since = None
+        self.trail = []        # (time, pan, tilt) while a step runs, to see the camera stand still
+        self.disturbed = False
+
+    def reset(self):
+        self.move, self.since, self.trail, self.disturbed = None, None, [], False
+
+    def disturb(self):
+        if self.move is not None:
+            self.disturbed = True
+
+    def busy(self, now):
+        return self.move is not None
+
+    def stopped(self, now, position):
+        """True once the position has changed by less than STATIONARY over STATIONARY_FOR."""
+        self.trail = [(t, p, q) for t, p, q in self.trail + [(now, position['pan'], position['tilt'])]
+                      if now - t <= STATIONARY_FOR + 0.2]
+        old = [(t, p, q) for t, p, q in self.trail if now - t >= STATIONARY_FOR]
+        return bool(old) and all(abs(old[-1][1] - p) < STATIONARY and abs(old[-1][2] - q) < STATIONARY
+                                 for _, p, q in self.trail)
+
+    def judge(self, now, errors, scene, position):
+        """Learns from the step in progress once it is over; True while it is not."""
+        move = self.move
+        if move is None:
+            return False
+        target = move['target']
+        arrived = all(abs(position[a] - target[a]) <= ARRIVED for a in target) or self.stopped(now, position)
+        if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
+            move['arrived'] = now
+        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG:
+            return True
+        self.move, self.trail = None, []
+        if self.disturbed:
+            log.info("step judged, scale kept: another face moved the picture as well")
+            return False
+        zoomed = scene['scale'] - move['scene']['scale']
+        before = zoomed_errors(move['scene'], zoomed) if abs(zoomed) > ZOOM_NEGLIGIBLE else move['errors']
+        for axis in target:
+            went = position[axis] - move['position'][axis]
+            changed = errors[axis] - before[axis]
+            if abs(went) < LEARN_MIN_COUNTS or abs(changed) < LEARN_MIN_ERROR:
+                log.info("step judged: %s went %+d counts, picture %+.3f, too little to learn from", axis, went, changed)
+                if self.k[axis] is None and abs(self.probe[axis]) < PROBE_COUNTS * 2 ** PROBE_DOUBLINGS:
+                    self.probe[axis] *= 2
+                continue
+            # A move of +went counts changes the error by -went / counts per picture side.
+            height = math.exp((scene['scale'] + move['scene']['scale']) / 2)
+            measured = -went / changed * height
+            old = self.k[axis]
+            if old is None:
+                self.k[axis] = measured
+            elif measured * old < 0:
+                log.info("step judged: %s moved the picture the other way, scale kept", axis)
+                continue
+            else:
+                low, high = sorted((abs(old) / SCALE_STEP, abs(old) * SCALE_STEP))
+                size = min(max(abs(measured), low), high)
+                self.k[axis] = math.copysign(abs(old) + SCALE_SMOOTHING * (size - abs(old)), old)
+            log.info("step judged: %s went %+d counts, error %.3f -> %.3f, counts per face height %s -> %.0f",
+                     axis, went, before[axis], errors[axis], "unknown" if old is None else f"{old:.0f}", self.k[axis])
+        return False
+
+    def update(self, distance, tolerance, delay, now):
+        """True when a step should start now."""
+        if self.move is not None:
+            return False
+        if distance <= tolerance:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        return now - self.since >= delay
+
+    def plan(self, now, errors, scene, position, tops, tolerance, speed_for):
+        """Starts a step on every axis that is far enough off; returns
+        {axis: (target position, speed)}."""
+        plan = {}
+        height = math.exp(scene['scale'])
+        for axis, error in errors.items():
+            if abs(error) <= tolerance * AXIS_SHARE:
+                continue
+            if self.k[axis] is None:
+                delta = self.sign[axis] * (1 if error > 0 else -1) * self.probe[axis]
+            else:
+                delta = STEP_GAIN * error * self.k[axis] / height
+            target = min(max(position[axis] + round(delta), -0x7FFF), 0x7FFF)
+            plan[axis] = (target, speed_for(error, tops[axis]))
+        self.since = None
+        if plan:
+            for axis, (target, speed) in plan.items():
+                log.info("step: %s from %d to %d at speed %d, error %.3f, counts per face height %s",
+                         axis, position[axis], target, speed, errors[axis],
+                         "unknown" if self.k[axis] is None else f"{self.k[axis]:.0f}")
+            self.move = {'at': now, 'arrived': None, 'errors': dict(errors), 'scene': scene,
+                         'position': {a: position[a] for a in errors}, 'target': {a: t for a, (t, _) in plan.items()}}
+            self.trail, self.disturbed = [], False
+        return plan
+
+
 class Tracker:
     """observe() takes detections as they arrive, step() answers what the
     camera should do at this moment. Neither sends anything."""
@@ -476,6 +622,7 @@ class Tracker:
     def __init__(self, settings):
         self.s = settings
         self.place, self.zoom = Pulser(), Axis()    # place: pan and tilt together
+        self.aim = Aimer()
         self.aspect = 1.0
         self.followed = None
         self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
@@ -490,7 +637,7 @@ class Tracker:
         self.last_box = None  # where the followed faces were last seen, for the log of a loss
 
     def reset(self):
-        for axis in (self.place, self.zoom):
+        for axis in (self.place, self.zoom, self.aim):
             axis.reset()
         self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
         self.scale = self.extent = self.last_box = None
@@ -524,6 +671,7 @@ class Tracker:
         ids = frozenset(f.id for f in chosen)
         if self.ids is not None and ids != self.ids:
             self.place.disturb()
+            self.aim.disturb()
         self.ids = ids
         _, want_h, eye_line, goal_x = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
@@ -575,15 +723,20 @@ class Tracker:
         return {'x': self.seen[0], 'eye_y': self.seen[1], 'scale': self.scale,
                 'goal_x': goal['x'], 'goal_y': goal['y'], 'aspect': self.aspect}
 
-    def step(self, now):
-        """Returns (Drive, state, wait): state is no_face, waiting, moving or
-        in_position, and wait the seconds left before a pending move starts."""
+    def step(self, now, position=None, closed_loop=False):
+        """Returns (Drive, state, wait): state is no_face, no_position,
+        waiting, moving or in_position, and wait the seconds left before a
+        pending move starts. With closed_loop pan and tilt go by position, the
+        camera's own {'pan', 'tilt', 'at'}, and nothing moves without one."""
         s = self.s
         if self.seen is None or self.received is None or now - self.received > STALE:
             if self.seen is not None and self.received is not None:
                 self._lost(f"no detection for {now - self.received:.1f} s")
-            self.place.reset(), self.zoom.reset()
+            self.place.reset(), self.zoom.reset(), self.aim.reset()
             return Drive(), 'no_face', None
+        if closed_loop and (position is None or now - position['at'] > POSITION_STALE):
+            self.place.reset(), self.zoom.reset(), self.aim.reset()
+            return Drive(), 'no_position', None
         x, eye_y, size = self.seen
         goal = self.goal()
         ex = x - goal['x']
@@ -603,14 +756,24 @@ class Tracker:
         # that waited a second each time would only nudge in between.
         delay = 0.0 if self.zoom.moving else s.delay
         errors = {'pan': ux, 'tilt': uy}
-        self.place.learn(now, errors, self.scene())
-        placing = self.place.busy(now)
+        tops = {'pan': s.max_pan, 'tilt': s.max_tilt}
         # Outside the circle both axes work towards it, but an axis that is
         # already close in leaves its error alone instead of nudging at speed 1.
-        plan = {}
-        if self.place.update(distance, tolerance, delay, now):
-            plan = self.place.plan(now, errors, self.scene(), {'pan': s.max_pan, 'tilt': s.max_tilt}, tolerance,
-                                    lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
+        plan, to = {}, None
+        if closed_loop:
+            placing = self.aim.judge(now, errors, self.scene(), position)
+            if not placing and self.aim.update(distance, tolerance, delay, now):
+                plan = self.aim.plan(now, errors, self.scene(), position, tops, tolerance,
+                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
+                # An axis that is near keeps where it is.
+                to = (plan['pan'][0] if 'pan' in plan else position['pan'],
+                      plan['tilt'][0] if 'tilt' in plan else position['tilt'])
+        else:
+            self.place.learn(now, errors, self.scene())
+            placing = self.place.busy(now)
+            if self.place.update(distance, tolerance, delay, now):
+                plan = self.place.plan(now, errors, self.scene(), tops, tolerance,
+                                       lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
         # A zoom in multiplies how far the face is from the middle, so it is
         # held while it would put the face out of the picture, and goes on as
         # soon as the pan and tilt have brought it in again.
@@ -626,18 +789,24 @@ class Tracker:
         self.held = hold
 
         drive = Drive()
-        if 'pan' in plan:
+        if to is not None:
+            drive.to = to
+            drive.pan_speed = plan['pan'][1] if 'pan' in plan else 1
+            drive.tilt_speed = plan['tilt'][1] if 'tilt' in plan else 1
+        elif 'pan' in plan:
             drive.pan, drive.pan_speed, drive.pan_for = plan['pan']
-        if 'tilt' in plan:
+        if to is None and 'tilt' in plan:
             drive.tilt, drive.tilt_speed, drive.tilt_for = plan['tilt']
         if zoom:
             drive.zoom = 1 if size > 0 else -1
             drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
         drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed,
-                      drive.pan_for, drive.tilt_for)
+                      drive.pan_for, drive.tilt_for, drive.to)
         if placing or plan or zoom:
             return drive, 'moving', None
         waits = [w for w in (a.waiting(s.delay, now) for a in (self.place, self.zoom)) if w is not None]
+        if closed_loop and self.aim.since is not None:
+            waits.append(max(0.0, delay - (now - self.aim.since)))
         if waits:
             return drive, 'waiting', min(waits)
         return drive, 'in_position', None

@@ -163,6 +163,15 @@ and Stop (or gamepad A) ends it.
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
 
+With a Sony camera over UDP that answers position inquiries (see the camera
+protocol notes below), pan and tilt go by position: the app sends an absolute
+move to where the picture says the face is, the camera ends the move itself,
+and the picture is judged again once the camera has stood still and the picture
+has caught up. How many position units a picture side spans is learned from the
+steps, direction of counting included; the first step is a small probe. Without
+the camera's position nothing pans or tilts and the state reads "Camera
+position unknown". Otherwise pan and tilt move in timed pulses, as follows.
+
 Pan and tilt move in timed pulses: the app sends the move, waits as long as
 the camera needs for the distance, sends the stop, and judges the picture again
 only once it has settled (at least 0.4 s, until it stands still, 1.5 s at most),

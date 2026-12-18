@@ -891,3 +891,86 @@ class Pulses(unittest.TestCase):
         self.assertEqual((drive.pan, drive.tilt), (0, 1))
         self.assertTrue(drive.tilt_for)
 
+
+
+class ClosedLoop(unittest.TestCase):
+    """The camera is a position that goes to a target at a fixed speed, the
+    picture a face at a fixed place in the world seen PICTURE_DELAY late."""
+
+    PICTURE_DELAY = 0.3
+    SPEED = 400.0        # counts per second the camera moves at
+
+    def run_loop(self, k, sign=1, face=(900, -600), start=(0, 0), seconds=40.0, dead_zone=5.0):
+        """k counts span a face's height of 0.25 of the picture; sign flips the
+        camera's counting. Returns the tracker, the errors seen and the commands sent."""
+        s = Settings()
+        s.update({'dead_zone': dead_zone, 'delay': 0.0, 'max_pan': 12, 'max_tilt': 12, 'max_zoom': -1})
+        s.shot = 'waist_shot'
+        t = Tracker(s)
+        height = 0.25
+        per_side = k / height * sign          # counts per picture side, signed
+        pos = list(map(float, start))
+        target = list(pos)
+        history, steps, errors = [], [], []
+        now = 100.0
+        while now < 100.0 + seconds:
+            now += 0.1
+            for i in range(2):
+                gap = target[i] - pos[i]
+                pos[i] += max(-self.SPEED * 0.1, min(self.SPEED * 0.1, gap))
+            history.append((now, tuple(pos)))
+            seen = [p for tm, p in history if tm <= now - self.PICTURE_DELAY]
+            at = seen[-1] if seen else tuple(pos)
+            # Camera counts up to the right for pan and up for tilt, times sign.
+            ex = (face[0] - at[0]) / per_side
+            ey = (face[1] - at[1]) / -per_side
+            errors.append((ex, ey))
+            t.observe(Detection([Face(1, 0.99, 0.5 + ex, 0.25 + ey, 0.25 + ey, 0.25, 0.25)], 20, now))
+            drive, state, wait = t.step(now, {'pan': round(pos[0]), 'tilt': round(pos[1]), 'at': now}, True)
+            if drive.to is not None:
+                target = list(drive.to)
+                steps.append((now, drive.to))
+        return t, errors, steps
+
+    def test_it_reaches_the_goal_whatever_the_scale_and_the_direction_of_counting(self):
+        for k in (40, 150, 600):
+            for sign in (1, -1):
+                with self.subTest(k=k, sign=sign):
+                    _, errors, _ = self.run_loop(k, sign)
+                    self.assertLess(math.hypot(*errors[-1]), 0.05, errors[-1])
+
+    def test_it_does_not_go_past_the_goal_once_the_scale_is_known(self):
+        _, errors, steps = self.run_loop(300)
+        # After the first two steps the scale is learned: the error stays on one side.
+        later = [e for e in errors[len(errors) // 2:]]
+        self.assertLess(max(abs(e[0]) for e in later), 0.08)
+
+    def test_the_first_step_is_a_probe_of_a_fixed_size(self):
+        _, _, steps = self.run_loop(300)
+        _, first = steps[0]
+        self.assertEqual(abs(first[0]), follow.PROBE_COUNTS)
+
+    def test_a_probe_too_small_to_show_in_the_picture_is_doubled_until_it_does(self):
+        t, errors, steps = self.run_loop(4000)
+        sizes = [abs(to[0] - prev[0]) for (_, prev), (_, to) in zip([(0, (0, 0))] + steps, steps)][:3]
+        self.assertEqual(sizes[:2], [follow.PROBE_COUNTS, follow.PROBE_COUNTS * 2])
+        self.assertLess(math.hypot(*errors[-1]), 0.05)
+
+    def test_the_scale_is_learned_with_its_sign(self):
+        t, _, _ = self.run_loop(300, sign=-1)
+        self.assertLess(t.aim.k['pan'], 0)
+        self.assertAlmostEqual(abs(t.aim.k['pan']), 300, delta=60)
+
+    def test_nothing_moves_without_the_cameras_position(self):
+        t = Tracker(Settings())
+        t.observe(Detection([Face(1, 0.99, 0.9, 0.5, 0.5, 0.25, 0.25)], 20, 100.0))
+        drive, state, _ = t.step(100.0, None, True)
+        self.assertEqual(state, 'no_position')
+        self.assertTrue(drive.idle() and drive.to is None)
+        drive, state, _ = t.step(100.0, {'pan': 0, 'tilt': 0, 'at': 90.0}, True)
+        self.assertEqual(state, 'no_position')
+
+    def test_no_new_step_starts_while_the_camera_is_still_going(self):
+        t, _, steps = self.run_loop(300, seconds=3.0)
+        times = [tm for tm, _ in steps]
+        self.assertTrue(all(b - a >= follow.PICTURE_LAG for a, b in zip(times, times[1:])), times)
