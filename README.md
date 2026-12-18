@@ -169,8 +169,8 @@ stream and the camera. How far the
 picture goes per speed unit and second is measured from each pulse, so the next
 one is sized to the camera and the zoom as they are. The first pulse assumes a
 fast camera and so falls short. While the zoom runs, the picture it moves is
-taken out of the measurement. The measured rate is carried to another zoom in
-proportion to the face's size. Zoom keeps its continuous move with an early
+taken out of the measurement. A pulse that hardly moved the picture, as
+at the end of the camera's range, teaches nothing. Zoom keeps its continuous move with an early
 stop. A zoom in is held while the face would leave the picture, and goes on once
 pan and tilt have brought it back.
 

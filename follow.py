@@ -81,11 +81,18 @@ STILL_FOR = 0.2
 # however small it is, and the shortest one a higher speed may make.
 MIN_PULSE = 0.03
 TARGET_PULSE = 0.15
-MAX_PULSE = 2.0
+MAX_PULSE = 1.0
 # Weight of a measured rate in the estimate, and how far one measurement may
 # move it, as a factor.
 RATE_SMOOTHING = 0.5
 RATE_STEP = 2.0
+# A pulse that moved the picture by less than this share of what it should
+# have teaches nothing: the camera is at the end of its range, or something
+# holds it, and a rate learned from that makes every later pulse far too long.
+LEARN_MIN_SHARE = 0.25
+# The rate is kept below this, so that no run of odd measurements makes a
+# pulse more than a few times too short.
+RATE_CEIL = RATE_PRIOR * 4
 # A zoom moves the picture too, which a measured rate has to be freed of: the
 # measurement is noisy by about the zoom's own size, so while a zoom ran, only
 # a pulse that should move the picture by this much, in shorter sides, teaches
@@ -352,8 +359,7 @@ class Pulser:
         self.least = self.until = None    # the earliest and the latest time the settling ends
         self.trail = []       # (time, errors) while settling
         self.disturbed = False   # something else moved the picture while it settled
-        self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}   # at the face size `ref`, ln of its height
-        self.ref = None
+        self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}
 
     def reset(self):
         self.since, self.busy_until, self.sent, self.least, self.until, self.trail = None, None, None, None, None, []
@@ -361,12 +367,6 @@ class Pulser:
 
     def busy(self, now):
         return self.busy_until is not None and now < self.busy_until
-
-    def rate_at(self, axis, scale):
-        """The rate for a face of ln height scale: the same turn of the camera
-        moves the picture in proportion to the zoom, so the rate learned at one
-        size is carried to another by the ratio of the sizes."""
-        return self.rate[axis] * math.exp(scale - self.ref)
 
     def disturb(self):
         """Something other than the pulse moves the picture while it settles
@@ -411,7 +411,7 @@ class Pulser:
             before = zoomed_errors(scene_before, zoomed)
         for axis, (direction, speed, seconds) in plan.items():
             went = direction * (before[axis] - errors[axis])
-            if abs(zoomed) > ZOOM_NEGLIGIBLE and self.rate_at(axis, scene_before['scale']) * speed * seconds < LEARN_MIN_MOVE:
+            if abs(zoomed) > ZOOM_NEGLIGIBLE and self.rate[axis] * speed * seconds < LEARN_MIN_MOVE:
                 log.info("settled, %s rate kept: too small a pulse to tell from the zoom", axis)
                 continue
             if went <= 0:
@@ -419,11 +419,14 @@ class Pulser:
                 log.info("settled: %s %.3f -> %.3f, did not come closer, rate stays %.3f",
                          axis, before[axis], errors[axis], self.rate[axis])
                 continue
-            # What the pulse measured is the rate at its size; it is kept at ref.
-            measured = went / (seconds * speed) * math.exp(self.ref - scene_before['scale'])
             old = self.rate[axis]
+            if went < LEARN_MIN_SHARE * old * seconds * speed:
+                log.info("settled: %s %.3f -> %.3f, barely moved, rate stays %.3f",
+                         axis, before[axis], errors[axis], old)
+                continue
+            measured = went / (seconds * speed)
             measured = min(max(measured, old / RATE_STEP), old * RATE_STEP)
-            self.rate[axis] = old + RATE_SMOOTHING * (measured - old)
+            self.rate[axis] = min(old + RATE_SMOOTHING * (measured - old), RATE_CEIL)
             log.info("settled: %s %.3f -> %.3f, rate %.3f -> %.3f per speed unit and second",
                      axis, before[axis], errors[axis], old, self.rate[axis])
 
@@ -442,12 +445,10 @@ class Pulser:
         """Starts a pulse towards the goal on every axis that is far enough
         off; returns {axis: (direction, speed, seconds)}."""
         plan = {}
-        if self.ref is None:
-            self.ref = scene['scale']
         for axis, error in errors.items():
             if abs(error) <= tolerance * AXIS_SHARE:
                 continue
-            rate = self.rate_at(axis, scene['scale'])
+            rate = self.rate[axis]
             need = PULSE_GAIN * abs(error)
             # More speed only while the pulse stays long enough to time.
             speed = max(1, min(speed_for(error, tops[axis]), int(need / (rate * TARGET_PULSE))))
@@ -457,7 +458,7 @@ class Pulser:
         if plan:
             for axis, (direction, speed, seconds) in plan.items():
                 log.info("pulse: %s %+d, speed %d for %.3f s, error %.3f, rate %.3f",
-                         axis, direction, speed, seconds, errors[axis], self.rate_at(axis, scene['scale']))
+                         axis, direction, speed, seconds, errors[axis], self.rate[axis])
             self.sent, self.disturbed = ((dict(errors), scene), plan), False
             seconds = max(sec for _, _, sec in plan.values())
             self.busy_until = self.least = now + seconds + SETTLE

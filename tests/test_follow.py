@@ -824,25 +824,37 @@ class Pulses(unittest.TestCase):
     def test_a_zoom_out_is_taken_out_too(self):
         self.assertAlmostEqual(self.pulse_with_zoom(0.5, 0.8), self.pulse_with_zoom(0.5, 1.0), places=2)
 
-    def test_a_pulse_is_shorter_on_a_bigger_face_as_the_same_turn_moves_the_picture_further(self):
+    def learned(self, went, rounds=1, before=0.9, seconds=1.0):
+        """A Pulser after `rounds` pulses of `seconds` that each moved the
+        picture `went` shorter sides, as the learning sees them."""
         p = follow.Pulser()
+        for k in range(rounds):
+            p.sent = (({'pan': before, 'tilt': 0.0}, {'scale': 0.0}), {'pan': (1, 1, seconds)})
+            p.until = p.least = 0.0
+            p.learn(10.0 * (k + 1), {'pan': before - went}, {'scale': 0.0})
+        return p
 
-        def seconds(scale):
-            plan = p.plan(0.0, {'pan': 0.4, 'tilt': 0.0}, {'scale': scale}, {'pan': 1, 'tilt': 1}, 0.05,
-                          lambda error, top: 1)
-            return plan['pan'][2]
-        small, big = seconds(math.log(0.1)), seconds(math.log(0.2))
-        self.assertAlmostEqual(big, small / 2, places=3)
+    def test_a_pulse_that_barely_moved_the_picture_teaches_nothing(self):
+        # A camera at the end of its range, or held, moves 0.05 of the 0.7 it should.
+        self.assertEqual(self.learned(0.05, rounds=10).rate['pan'], follow.RATE_PRIOR)
 
-    def test_what_a_pulse_measured_is_kept_for_the_size_it_was_measured_at(self):
+    def test_a_pulse_that_moved_it_less_than_asked_but_not_barely_is_learned_from(self):
+        self.assertLess(self.learned(0.3).rate['pan'], follow.RATE_PRIOR)
+
+    def test_a_run_of_fast_measurements_cannot_take_the_rate_above_its_ceiling(self):
+        self.assertLessEqual(self.learned(2.0, rounds=40, before=2.5).rate['pan'], follow.RATE_CEIL)
+
+    def test_a_pulse_is_never_longer_than_the_most_allowed_however_low_the_rate(self):
         p = follow.Pulser()
-        p.ref = math.log(0.1)
-        p.sent = (({'pan': 0.9, 'tilt': 0.0}, {'scale': math.log(0.2)}), {'pan': (1, 1, 0.5)})
-        p.until = p.least = 0.0
-        # On a face twice the reference size the picture went 0.5 in 0.5 s, a
-        # rate of 1.0, so on the reference size it goes half as fast.
-        p.learn(5.0, {'pan': 0.4}, {'scale': math.log(0.2)})
-        self.assertAlmostEqual(p.rate['pan'], follow.RATE_PRIOR + follow.RATE_SMOOTHING * (0.5 - follow.RATE_PRIOR))
+        p.rate['pan'] = 0.1
+        plan = p.plan(0.0, {'pan': 0.9, 'tilt': 0.0}, {'scale': 0.0}, {'pan': 1, 'tilt': 1}, 0.05, lambda e, top: 1)
+        self.assertEqual(plan['pan'][2], follow.MAX_PULSE)
+
+    def test_the_rate_does_not_depend_on_how_big_the_face_is(self):
+        p = follow.Pulser()
+        seconds = [p.plan(0.0, {'pan': 0.4, 'tilt': 0.0}, {'scale': math.log(h)}, {'pan': 1, 'tilt': 1}, 0.05,
+                          lambda e, top: 1)['pan'][2] for h in (0.05, 0.2, 0.5)]
+        self.assertEqual(len(set(seconds)), 1)
 
     def test_a_pulse_too_small_to_tell_from_the_zoom_teaches_nothing(self):
         before = self.pulse_with_zoom(0.5, 1.0, ux=0.04, dead_zone=1.0)

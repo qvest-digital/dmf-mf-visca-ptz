@@ -69,9 +69,12 @@ Decisions that look odd and are deliberate:
   from the smoothed ln face height, `Tracker.scale`); under `LEARN_MIN_MOVE`
   of expected movement such a pulse teaches nothing, as the zoom's noise is
   as big, and neither does one during which the ids of the followed faces
-  change. The rate is kept for the face size of the first pulse (`Pulser.ref`)
-  and carried to another size in proportion (`rate_at`), as the same turn
-  moves a zoomed picture further. Every pulse and every rate learned goes to the pod log (logger `follow`), and so does a face lost, once, with the box
+  change. A pulse that moved the picture by less than `LEARN_MIN_SHARE` of
+  what it should teaches nothing either: a camera at the end of its range
+  looks like one that is slow, and the rate learned from it made every later
+  pulse the longest allowed (`MAX_PULSE`) and far too long once the camera
+  could move again. The rate is capped at `RATE_CEIL`; it is not scaled with
+  the zoom, as measured rates were the same at face heights of 0.25 and 0.44. Every pulse and every rate learned goes to the pod log (logger `follow`), and so does a face lost, once, with the box
   it was last seen in: a coordinate below 0 or above 1 is the side it left by. A higher speed is used only while the pulse stays at least
   `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
 - The distance is measured in shorter sides of the frame
