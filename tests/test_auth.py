@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import app
@@ -175,6 +176,25 @@ class SignIn(unittest.TestCase):
         self.sign_in()
         self.clock[0] += 600
         self.assertEqual(self.client.get('/api/status').status_code, 200)
+
+    def test_a_page_that_only_watches_keeps_its_session_with_the_keepalive(self):
+        self.sign_in()
+        sio = app.socketio.test_client(app.app, flask_test_client=self.client)
+        sio.get_received()
+        self.clock[0] += 600
+        with mock.patch.object(self.auth, '_token', wraps=self.auth._token) as token:
+            sio.emit('keepalive')
+        self.assertEqual(token.call_count, 1, 'the ID token had run out and was renewed')
+        self.assertTrue(sio.is_connected())
+
+    def test_a_keepalive_of_an_ended_session_sends_the_page_to_sign_in(self):
+        self.sign_in()
+        sio = app.socketio.test_client(app.app, flask_test_client=self.client)
+        sio.get_received()
+        self.issuer.set(refuse_refresh=True)
+        self.clock[0] += 600
+        sio.emit('keepalive')
+        self.assertFalse(sio.is_connected())
 
     def test_a_session_the_issuer_will_not_renew_ends(self):
         self.sign_in()
