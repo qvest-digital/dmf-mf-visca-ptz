@@ -116,9 +116,9 @@ STALE = 1.0
 # How far an axis goes, in the camera's position units, before it is known how
 # far one picture side is: the direction of the camera's counting is learned
 # from what it does to the picture.
-PROBE_COUNTS = 60
+PROBE_COUNTS = 12
 # A probe too small to show in the picture doubles for the next one, this many times at the most.
-PROBE_DOUBLINGS = 5
+PROBE_DOUBLINGS = 7
 # Share of the distance to the goal a step covers.
 STEP_GAIN = 0.85
 # A move has arrived within this many counts of its target, or when the position
@@ -133,7 +133,7 @@ PICTURE_LAG = 0.8
 # factor, with this weight; below the smallest move and picture change it teaches nothing.
 SCALE_STEP = 3.0
 SCALE_SMOOTHING = 0.5
-LEARN_MIN_COUNTS = 10
+LEARN_MIN_COUNTS = 5
 LEARN_MIN_ERROR = 0.04
 # The camera's position is read this old at the most, in seconds.
 POSITION_STALE = 1.0
