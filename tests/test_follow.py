@@ -900,7 +900,7 @@ class ClosedLoop(unittest.TestCase):
     PICTURE_DELAY = 0.3
     SPEED = 400.0        # counts per second the camera moves at
 
-    def run_loop(self, k, sign=1, face=(900, -600), start=(0, 0), seconds=40.0, dead_zone=5.0):
+    def run_loop(self, k, sign=1, face=(900, -600), start=(0, 0), seconds=40.0, dead_zone=5.0, drop=None):
         """k counts span a face's height of 0.25 of the picture; sign flips the
         camera's counting. Returns the tracker, the errors seen and the commands sent."""
         s = Settings()
@@ -925,7 +925,10 @@ class ClosedLoop(unittest.TestCase):
             ex = (face[0] - at[0]) / per_side
             ey = (face[1] - at[1]) / -per_side
             errors.append((ex, ey))
-            t.observe(Detection([Face(1, 0.99, 0.5 + ex, 0.25 + ey, 0.25 + ey, 0.25, 0.25)], 20, now))
+            if drop is not None and drop(len(errors)):
+                t.observe(Detection([], 20, now))     # the detector lost the face for a frame
+            else:
+                t.observe(Detection([Face(1, 0.99, 0.5 + ex, 0.25 + ey, 0.25 + ey, 0.25, 0.25)], 20, now))
             drive, state, wait = t.step(now, {'pan': round(pos[0]), 'tilt': round(pos[1]), 'at': now}, True)
             if drive.to is not None:
                 target = list(drive.to)
@@ -960,6 +963,22 @@ class ClosedLoop(unittest.TestCase):
         t, _, _ = self.run_loop(300, sign=-1)
         self.assertLess(t.aim.k['pan'], 0)
         self.assertAlmostEqual(abs(t.aim.k['pan']), 300, delta=60)
+
+    def test_a_face_the_detector_drops_now_and_then_does_not_lose_the_step(self):
+        # One frame in three has no face, as a detector at its confidence limit gives.
+        t, errors, _ = self.run_loop(300, drop=lambda i: i % 3 == 0)
+        self.assertIsNotNone(t.aim.k['pan'])
+        self.assertLess(math.hypot(*errors[-1]), 0.05)
+
+    def test_a_step_is_forgotten_when_no_face_comes_back(self):
+        t = Tracker(Settings())
+        t.observe(Detection([Face(1, 0.99, 0.9, 0.5, 0.5, 0.25, 0.25)], 20, 100.0))
+        t.step(100.0, {'pan': 0, 'tilt': 0, 'at': 100.0}, True)
+        t.step(101.0, {'pan': 0, 'tilt': 0, 'at': 101.0}, True)
+        self.assertIsNotNone(t.aim.move)
+        t.observe(Detection([Face(1, 0.99, 0.9, 0.5, 0.5, 0.25, 0.25)], 20, 100.0 + follow.STEP_STALE + 1))
+        t.step(100.0 + follow.STEP_STALE + 1, {'pan': 0, 'tilt': 0, 'at': 100.0 + follow.STEP_STALE + 1}, True)
+        self.assertNotEqual(t.aim.move and t.aim.move['at'], 100.0)
 
     def test_nothing_moves_without_the_cameras_position(self):
         t = Tracker(Settings())

@@ -801,7 +801,7 @@ class Follower:
             drive, state, wait = follow.Drive(), 'no_stream', None
         else:
             drive, state, wait = self.tracker.step(now, self.position(), self.closed_loop())
-        if state == 'no_face' and self.state != 'no_face':
+        if state == 'no_face' and self.state != 'no_face' and not self.closed_loop():
             # The face is gone, so the camera is not left to a move it was
             # told to make for it until the next refresh.
             self.last_pt = None

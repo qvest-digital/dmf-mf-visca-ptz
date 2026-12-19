@@ -137,6 +137,8 @@ LEARN_MIN_COUNTS = 5
 LEARN_MIN_ERROR = 0.04
 # The camera's position is read this old at the most, in seconds.
 POSITION_STALE = 1.0
+# A step not judged within this many seconds, for want of a face, is forgotten.
+STEP_STALE = 10.0
 
 
 class Settings:
@@ -541,6 +543,10 @@ class Aimer:
         move = self.move
         if move is None:
             return False
+        if now - move['at'] > STEP_STALE:
+            log.info("step dropped: no judgment within %.0f s", STEP_STALE)
+            self.move, self.trail = None, []
+            return False
         target = move['target']
         arrived = all(abs(position[a] - target[a]) <= ARRIVED for a in target) or self.stopped(now, position)
         if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
@@ -732,7 +738,9 @@ class Tracker:
         if self.seen is None or self.received is None or now - self.received > STALE:
             if self.seen is not None and self.received is not None:
                 self._lost(f"no detection for {now - self.received:.1f} s")
-            self.place.reset(), self.zoom.reset(), self.aim.reset()
+            # A step to a position goes on and is judged when the face is back:
+            # the detector drops a face for a frame now and then.
+            self.place.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         if closed_loop and (position is None or now - position['at'] > POSITION_STALE):
             self.place.reset(), self.zoom.reset(), self.aim.reset()

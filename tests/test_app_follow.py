@@ -108,6 +108,18 @@ class FollowingTheCamera(unittest.TestCase):
             self.f.tick(now)
         self.assertEqual([p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')], [])
 
+    def test_with_the_cameras_position_a_face_lost_does_not_stop_a_step_on_its_way(self):
+        self.aim()
+        for now in (0.0, 0.5, 1.2):
+            self.see(0.9, now)
+            app.ptz.position['pan_at'] = now
+            self.f.tick(now)
+        self.packets()
+        self.f.tracker.observe(Detection([], 10, 1.4))
+        self.f.tick(1.4)
+        self.assertEqual(self.f.state, 'no_face')
+        self.assertEqual([p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')], [])
+
     def test_without_the_cameras_position_nothing_pans_or_tilts(self):
         self.aim()
         app.ptz.position.update(pan=None, tilt=None, pan_at=None)
