@@ -69,7 +69,10 @@ count changes it by, from each step, with `ZOOM_PROBE` as the first step. A zoom
 in step is limited to `EDGE_AHEAD` and to what the face box has room for
 (`room_for`), never below `MIN_ZOOM_FACTOR`: it is not held, as a face on its
 mark with only the zoom left has to zoom, and pan and tilt follow it in. The
-step log names the room. No zoom command, stop included, is sent while a zoom
+step log names the room. Zoom and pan/tilt steps take turns, a zoom out first (a
+zoom shifts the picture a pan step learns its scale from, and a step planned on
+a picture about to change overshoots), and a zoom out step is limited like a
+zoom in. No zoom command, stop included, is sent while a zoom
 step runs; the hold of a zoom in (`fits_after`) is for the timed pulses only.
 
 Decisions that look odd and are deliberate:
