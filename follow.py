@@ -661,7 +661,8 @@ class Zoomer:
         self.since = None
         self.trail = []        # (time, zoom) while a step runs, to see the camera stand still
         self.disturbed = False
-        self.end = {1: None, -1: None}   # where the camera stopped short going each way: the end of its range
+        self.end = {1: None, -1: None}     # where the camera stopped short twice going each way: the end of its range
+        self.short = {1: None, -1: None}   # where it stopped short once
 
     def reset(self):
         self.move, self.since, self.trail, self.disturbed = None, None, [], False
@@ -695,11 +696,21 @@ class Zoomer:
         self.move, self.trail = None, []
         direction = 1 if move['target'] > move['position'] else -1
         if abs(zoom - move['target']) > 2 * ZOOM_ARRIVED and (zoom - move['target']) * direction < 0:
-            if self.end[direction] != zoom:
-                log.info("zoom step stopped at %d short of %d: the end of the camera's zoom", zoom, move['target'])
-            self.end[direction] = zoom
-        elif self.end[direction] is not None and (zoom - self.end[direction]) * direction > ZOOM_ARRIVED:
-            self.end[direction] = None
+            # One step that stops short may only be the camera pausing or a late
+            # answer; the same place twice is the end of its range.
+            before = self.short[direction]
+            if before is not None and abs(before - zoom) <= 3 * ZOOM_ARRIVED:
+                if self.end[direction] is None:
+                    log.info("zoom stopped at %d short of %d twice: the end of the camera's zoom", zoom, move['target'])
+                self.end[direction] = zoom
+            else:
+                log.info("zoom step stopped at %d short of %d, not yet taken as the end of the camera's zoom",
+                         zoom, move['target'])
+            self.short[direction] = zoom
+        else:
+            self.short[direction] = None
+            if self.end[direction] is not None and (zoom - self.end[direction]) * direction > ZOOM_ARRIVED:
+                self.end[direction] = None
         if self.disturbed:
             log.info("zoom step judged, scale kept: another face moved the picture as well")
             return False

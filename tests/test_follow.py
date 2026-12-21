@@ -1004,17 +1004,23 @@ class ClosedZoom(unittest.TestCase):
     PICTURE_DELAY = 0.3
     SPEED = 1500.0       # counts per second
 
-    def run_loop(self, c, start=3000.0, h0=0.04, seconds=40.0, dead_zone=3.0, drop=None):
+    def run_loop(self, c, start=3000.0, h0=0.04, seconds=40.0, dead_zone=3.0, drop=None, stall=None):
+        """stall is (position, seconds): the camera stands still that long when its zoom first passes the position."""
         s = Settings()
         s.update({'dead_zone': dead_zone, 'delay': 0.0, 'max_zoom': 1})
         s.shot = 'waist_shot'
         t = Tracker(s)
         zoom = target = start
         history, sizes, steps = [], [], []
+        stall_until = 0.0
         now = 100.0
         while now < 100.0 + seconds:
             now += 0.1
-            zoom += max(-self.SPEED * 0.1, min(self.SPEED * 0.1, target - zoom))
+            before = zoom
+            if stall is None or now >= stall_until:
+                zoom += max(-self.SPEED * 0.1, min(self.SPEED * 0.1, target - zoom))
+            if stall is not None and stall_until == 0.0 and (before - stall[0]) * (zoom - stall[0]) <= 0 and before != zoom:
+                stall_until = now + stall[1]
             history.append((now, zoom))
             shown = [z for tm, z in history if tm <= now - self.PICTURE_DELAY]
             h = h0 * math.exp(c * ((shown[-1] if shown else zoom) - start))
@@ -1097,15 +1103,26 @@ class ClosedZoom(unittest.TestCase):
         self.assertAlmostEqual(follow.room_for((0.4, 0.4, 0.6, 0.6)), (0.5 - follow.EDGE_MARGIN) / 0.1)
         self.assertLess(follow.room_for((0.4, 0.05, 0.6, 0.6)), 1.1)
 
+    def test_a_camera_that_pauses_mid_range_is_not_taken_for_one_that_ends_there(self):
+        t, sizes, steps = self.run_loop(4e-4, start=12000.0, h0=0.5, stall=(11000.0, 1.6))
+        self.assertLess(abs(sizes[-1]), 0.05, sizes[-1])
+        # A face too big is never zoomed in on, as a wrongly taken end of range would make a step do.
+        self.assertTrue(all(to <= now for _, now, to in steps[:4]), steps[:4])
+        self.assertIsNone(t.zoomer.end[-1])
+
     def test_a_camera_that_zooms_no_further_is_not_asked_to(self):
         # The camera stops at 9000 whatever it is told.
         t = Tracker(Settings())
         z = t.zoomer
         z.move = {'at': 0.0, 'arrived': 1.0, 'scale': 0.0, 'size': 1.0, 'position': 8500, 'target': 9500}
         self.assertFalse(z.judge(3.0, 0.0, 9000))
-        self.assertEqual(z.end[1], 9000)
-        self.assertIsNone(z.plan(4.0, 1.0, 0.0, 9000, 0.2))
-        self.assertIsNotNone(z.plan(4.0, -1.0, 0.0, 9000, 0.2))
+        self.assertIsNone(z.end[1], "one short stop is not the end of the range")
+        self.assertIsNotNone(z.plan(3.5, 1.0, 0.0, 9000, 0.2))
+        z.move = {'at': 3.5, 'arrived': 4.0, 'scale': 0.0, 'size': 1.0, 'position': 9000, 'target': 9600}
+        self.assertFalse(z.judge(6.0, 0.0, 9002))
+        self.assertEqual(z.end[1], 9002)
+        self.assertIsNone(z.plan(7.0, 1.0, 0.0, 9002, 0.2))
+        self.assertIsNotNone(z.plan(7.0, -1.0, 0.0, 9002, 0.2))
 
     def test_zoom_off_zooms_nothing(self):
         s = Settings()
