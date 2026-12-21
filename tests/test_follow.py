@@ -1097,6 +1097,16 @@ class ClosedZoom(unittest.TestCase):
         self.assertAlmostEqual(follow.room_for((0.4, 0.4, 0.6, 0.6)), (0.5 - follow.EDGE_MARGIN) / 0.1)
         self.assertLess(follow.room_for((0.4, 0.05, 0.6, 0.6)), 1.1)
 
+    def test_a_camera_that_zooms_no_further_is_not_asked_to(self):
+        # The camera stops at 9000 whatever it is told.
+        t = Tracker(Settings())
+        z = t.zoomer
+        z.move = {'at': 0.0, 'arrived': 1.0, 'scale': 0.0, 'size': 1.0, 'position': 8500, 'target': 9500}
+        self.assertFalse(z.judge(3.0, 0.0, 9000))
+        self.assertEqual(z.end[1], 9000)
+        self.assertIsNone(z.plan(4.0, 1.0, 0.0, 9000, 0.2))
+        self.assertIsNotNone(z.plan(4.0, -1.0, 0.0, 9000, 0.2))
+
     def test_zoom_off_zooms_nothing(self):
         s = Settings()
         s.update({'delay': 0.0, 'max_zoom': -1})

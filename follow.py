@@ -141,12 +141,13 @@ SCALE_SMOOTHING = 0.5
 # counts towards the goal, doubled like a pan probe while too small to show; a
 # zoom move has arrived within ZOOM_ARRIVED counts; a step teaches nothing
 # below LEARN_MIN_ZOOM counts of movement or LEARN_MIN_SIZE of ln face height,
-# and goes to no position beyond ZOOM_MAX, the end of the optical range.
+# and goes to no position beyond ZOOM_MAX, the most any Sony camera takes; where a
+# camera ends sooner, a step that stops short of its target says so.
 ZOOM_PROBE = 300
 ZOOM_ARRIVED = 10
 LEARN_MIN_ZOOM = 20
 LEARN_MIN_SIZE = 0.02
-ZOOM_MAX = 0x4000
+ZOOM_MAX = 0x7AC0
 LEARN_MIN_COUNTS = 5
 LEARN_MIN_ERROR = 0.04
 # The camera's position is read this old at the most, in seconds.
@@ -660,6 +661,7 @@ class Zoomer:
         self.since = None
         self.trail = []        # (time, zoom) while a step runs, to see the camera stand still
         self.disturbed = False
+        self.end = {1: None, -1: None}   # where the camera stopped short going each way: the end of its range
 
     def reset(self):
         self.move, self.since, self.trail, self.disturbed = None, None, [], False
@@ -691,6 +693,13 @@ class Zoomer:
         if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG:
             return True
         self.move, self.trail = None, []
+        direction = 1 if move['target'] > move['position'] else -1
+        if abs(zoom - move['target']) > 2 * ZOOM_ARRIVED and (zoom - move['target']) * direction < 0:
+            if self.end[direction] != zoom:
+                log.info("zoom step stopped at %d short of %d: the end of the camera's zoom", zoom, move['target'])
+            self.end[direction] = zoom
+        elif self.end[direction] is not None and (zoom - self.end[direction]) * direction > ZOOM_ARRIVED:
+            self.end[direction] = None
         if self.disturbed:
             log.info("zoom step judged, scale kept: another face moved the picture as well")
             return False
@@ -711,8 +720,8 @@ class Zoomer:
         else:
             low, high = old / SCALE_STEP, old * SCALE_STEP
             self.c = old + SCALE_SMOOTHING * (min(max(measured, low), high) - old)
-        log.info("zoom step judged: went %+d counts, size error %.3f -> %.3f, ln face height per 1000 counts %s -> %.0f",
-                 went, move['size'], move['size'] - changed, "unknown" if old is None else f"{old * 1000:.0f}",
+        log.info("zoom step judged: went %+d counts, size error %.3f -> %.3f, ln face height per 1000 counts %s -> %.3f",
+                 went, move['size'], move['size'] - changed, "unknown" if old is None else f"{old * 1000:.3f}",
                  self.c * 1000)
         return False
 
@@ -734,10 +743,13 @@ class Zoomer:
         want = STEP_GAIN * (min(size, ahead) if size > 0 else size)
         delta = round(want / self.c) if self.c is not None else (self.probe if size > 0 else -self.probe)
         target = min(max(zoom + delta, 0), ZOOM_MAX)
-        if abs(target - zoom) < 1:
+        direction = 1 if delta > 0 else -1
+        if self.end[direction] is not None:
+            target = min(target, self.end[direction]) if direction > 0 else max(target, self.end[direction])
+        if abs(target - zoom) <= ZOOM_ARRIVED:
             return None
         log.info("zoom step: from %d to %d, size error %.3f, room for %.2f, ln face height per 1000 counts %s",
-                 zoom, target, size, math.exp(ahead), "unknown" if self.c is None else f"{self.c * 1000:.0f}")
+                 zoom, target, size, math.exp(ahead), "unknown" if self.c is None else f"{self.c * 1000:.3f}")
         self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target}
         self.trail, self.disturbed = [], False
         return target
