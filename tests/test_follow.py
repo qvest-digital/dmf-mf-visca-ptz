@@ -993,3 +993,106 @@ class ClosedLoop(unittest.TestCase):
         t, _, steps = self.run_loop(300, seconds=3.0)
         times = [tm for tm, _ in steps]
         self.assertTrue(all(b - a >= follow.PICTURE_LAG for a, b in zip(times, times[1:])), times)
+
+
+class ClosedZoom(unittest.TestCase):
+    """The camera's zoom is a position that goes to a target at a fixed speed;
+    a face of fixed size in the world looks exp(c * position) times as big, and
+    the picture shows it PICTURE_DELAY late. The face is on its mark, so only
+    the zoom has anything to do."""
+
+    PICTURE_DELAY = 0.3
+    SPEED = 1500.0       # counts per second
+
+    def run_loop(self, c, start=3000.0, h0=0.04, seconds=40.0, dead_zone=3.0, drop=None):
+        s = Settings()
+        s.update({'dead_zone': dead_zone, 'delay': 0.0, 'max_zoom': 1})
+        s.shot = 'waist_shot'
+        t = Tracker(s)
+        zoom = target = start
+        history, sizes, steps = [], [], []
+        now = 100.0
+        while now < 100.0 + seconds:
+            now += 0.1
+            zoom += max(-self.SPEED * 0.1, min(self.SPEED * 0.1, target - zoom))
+            history.append((now, zoom))
+            shown = [z for tm, z in history if tm <= now - self.PICTURE_DELAY]
+            h = h0 * math.exp(c * ((shown[-1] if shown else zoom) - start))
+            sizes.append(math.log(0.25 / h))
+            if drop is not None and drop(len(sizes)):
+                t.observe(Detection([], 20, now))
+            else:
+                t.observe(Detection([Face(1, 0.99, 0.5, 0.25 + 0.12 * h, 0.25, 0.8 * h, h)], 20, now))
+            position = {'pan': 0, 'tilt': 0, 'at': now, 'zoom': round(zoom), 'zoom_at': now}
+            drive, state, wait = t.step(now, position, True)
+            if drive.zoom_to is not None:
+                target = drive.zoom_to
+                steps.append((now, round(zoom), drive.zoom_to))
+        return t, sizes, steps
+
+    def test_a_face_too_small_is_zoomed_in_to_the_shot_whatever_the_scale(self):
+        for c in (1.5e-4, 4e-4, 1.2e-3):
+            with self.subTest(c=c):
+                _, sizes, _ = self.run_loop(c)
+                self.assertLess(abs(sizes[-1]), 0.05, sizes[-1])
+
+    def test_a_face_too_big_is_zoomed_out(self):
+        _, sizes, steps = self.run_loop(4e-4, start=9000.0, h0=0.6)
+        self.assertLess(abs(sizes[-1]), 0.05, sizes[-1])
+        self.assertLess(steps[0][2], steps[0][1])
+
+    def test_the_scale_is_learned(self):
+        t, _, _ = self.run_loop(4e-4)
+        self.assertAlmostEqual(t.zoomer.c, 4e-4, delta=1e-4)
+
+    def test_a_step_in_does_not_zoom_further_than_a_face_box_can_take(self):
+        t, _, steps = self.run_loop(4e-4)
+        learned = steps[2:]
+        self.assertTrue(learned)
+        for _, now, to in learned:
+            self.assertLessEqual((to - now) * 4e-4, math.log(follow.EDGE_AHEAD) * 1.3)
+
+    def test_it_does_not_go_past_the_goal_once_the_scale_is_known(self):
+        _, sizes, _ = self.run_loop(4e-4)
+        self.assertLess(min(sizes[len(sizes) // 2:]), 0.05)
+        self.assertGreater(min(sizes[len(sizes) // 2:]), -0.05)
+
+    def test_a_probe_too_small_to_show_is_doubled(self):
+        t, sizes, steps = self.run_loop(2e-5, seconds=60.0)
+        self.assertEqual(abs(steps[1][2] - steps[1][1]), follow.ZOOM_PROBE * 2)
+
+    def test_a_face_the_detector_drops_now_and_then_does_not_lose_the_step(self):
+        t, sizes, _ = self.run_loop(4e-4, drop=lambda i: i % 3 == 0)
+        self.assertIsNotNone(t.zoomer.c)
+        self.assertLess(abs(sizes[-1]), 0.05)
+
+    def test_nothing_zooms_without_the_cameras_zoom_position(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_zoom': 1})
+        t = Tracker(s)
+        for now in (1.0, 1.1, 1.2):
+            t.observe(Detection([Face(1, 0.99, 0.5, 0.26, 0.25, 0.03, 0.04)], 20, now))
+            drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': None, 'zoom_at': None}, True)
+            self.assertIsNone(drive.zoom_to)
+            self.assertEqual(drive.zoom, 0)
+
+    def test_a_zoom_the_face_box_cannot_take_is_held_and_the_log_says_why(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_zoom': 1})
+        t = Tracker(s)
+        with self.assertLogs('follow', 'INFO') as logged:
+            for now in (1.0, 1.1):
+                # A small face close to the top of the picture: zooming in would take it out.
+                t.observe(Detection([Face(1, 0.99, 0.5, 0.05, 0.06, 0.03, 0.04)], 20, now))
+                drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
+                self.assertIsNone(drive.zoom_to)
+        self.assertEqual(len([m for m in logged.output if 'zoom held' in m]), 1)
+
+    def test_zoom_off_zooms_nothing(self):
+        s = Settings()
+        s.update({'delay': 0.0, 'max_zoom': -1})
+        t = Tracker(s)
+        for now in (1.0, 1.1, 1.2):
+            t.observe(Detection([Face(1, 0.99, 0.5, 0.26, 0.25, 0.03, 0.04)], 20, now))
+            drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
+            self.assertIsNone(drive.zoom_to)

@@ -168,9 +168,13 @@ protocol notes below), pan and tilt go by position: the app sends an absolute
 move to where the picture says the face is, the camera ends the move itself,
 and the picture is judged again once the camera has stood still and the picture
 has caught up. How many position units a picture side spans is learned from the
-steps, direction of counting included; the first step is a small probe. Without
-the camera's position nothing pans or tilts and the state reads "Camera
-position unknown". Otherwise pan and tilt move in timed pulses, as follows.
+steps, direction of counting included; the first step is a small probe. Zoom
+goes the same way, to an absolute zoom position at the camera's own zoom speed,
+so the Max zoom setting only switches it on (-1 is off); it learns how much a
+count of zoom changes the face's height, and a zoom in is held while the face
+would leave the picture. Without the camera's position nothing pans or tilts and
+the state reads "Camera position unknown". Otherwise pan and tilt move in timed
+pulses and zoom in a continuous move, as follows.
 
 Pan and tilt move in timed pulses: the app sends the move, waits as long as
 the camera needs for the distance, sends the stop, and judges the picture again

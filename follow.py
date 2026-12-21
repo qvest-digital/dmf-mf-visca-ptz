@@ -133,6 +133,16 @@ PICTURE_LAG = 0.8
 # factor, with this weight; below the smallest move and picture change it teaches nothing.
 SCALE_STEP = 3.0
 SCALE_SMOOTHING = 0.5
+# Zoom goes by position the same way. Its first step is a probe of this many
+# counts towards the goal, doubled like a pan probe while too small to show; a
+# zoom move has arrived within ZOOM_ARRIVED counts; a step teaches nothing
+# below LEARN_MIN_ZOOM counts of movement or LEARN_MIN_SIZE of ln face height,
+# and goes to no position beyond ZOOM_MAX, the end of the optical range.
+ZOOM_PROBE = 300
+ZOOM_ARRIVED = 10
+LEARN_MIN_ZOOM = 20
+LEARN_MIN_SIZE = 0.02
+ZOOM_MAX = 0x4000
 LEARN_MIN_COUNTS = 5
 LEARN_MIN_ERROR = 0.04
 # The camera's position is read this old at the most, in seconds.
@@ -300,8 +310,10 @@ class Drive:
     terms (pan right and tilt down are positive, tele is positive)."""
 
     def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0, pan_for=None, tilt_for=None,
-                 to=None):
+                 to=None, zoom_to=None):
         self.pan, self.tilt, self.zoom = pan, tilt, zoom
+        # The zoom position to go to, in the camera's units, instead of a zoom move.
+        self.zoom_to = zoom_to
         # Seconds a pan or tilt runs before it is stopped; None is until told otherwise.
         self.pan_for, self.tilt_for = pan_for, tilt_for
         # (pan, tilt) position to go to, in the camera's units, instead of a move.
@@ -312,10 +324,10 @@ class Drive:
 
     def key(self):
         return (self.pan, self.tilt, self.zoom, self.pan_speed, self.tilt_speed, self.zoom_speed,
-                self.pan_for, self.tilt_for, self.to)
+                self.pan_for, self.tilt_for, self.to, self.zoom_to)
 
     def idle(self):
-        return not (self.pan or self.tilt or self.zoom)
+        return not (self.pan or self.tilt or self.zoom or self.zoom_to is not None)
 
 
 class Axis:
@@ -621,6 +633,105 @@ class Aimer:
         return plan
 
 
+class Zoomer:
+    """Zoom by the camera's own position, the way Aimer does pan and tilt. A
+    step goes to the absolute zoom position the face's size asks for: the
+    position now plus the ln of the size still to change over c, the ln of the
+    face's height that one count of zoom changes it by. c is learned from what
+    each step did to the picture, and differs along the range, so it is
+    smoothed and every measurement may move it only so far. The camera ends
+    the move at its own speed, so a face can no longer be zoomed past."""
+
+    def __init__(self):
+        self.c = None
+        self.probe = ZOOM_PROBE
+        self.move = None
+        self.since = None
+        self.trail = []        # (time, zoom) while a step runs, to see the camera stand still
+        self.disturbed = False
+
+    def reset(self):
+        self.move, self.since, self.trail, self.disturbed = None, None, [], False
+
+    def disturb(self):
+        if self.move is not None:
+            self.disturbed = True
+
+    def busy(self):
+        return self.move is not None
+
+    def stopped(self, now, zoom):
+        self.trail = [(t, z) for t, z in self.trail + [(now, zoom)] if now - t <= STATIONARY_FOR + 0.2]
+        old = [(t, z) for t, z in self.trail if now - t >= STATIONARY_FOR]
+        return bool(old) and all(abs(old[-1][1] - z) < STATIONARY for _, z in self.trail)
+
+    def judge(self, now, scale, zoom):
+        """Learns from the step in progress once it is over; True while it is not."""
+        move = self.move
+        if move is None:
+            return False
+        if now - move['at'] > STEP_STALE:
+            log.info("zoom step dropped: no judgment within %.0f s", STEP_STALE)
+            self.move, self.trail = None, []
+            return False
+        arrived = abs(zoom - move['target']) <= ZOOM_ARRIVED or self.stopped(now, zoom)
+        if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
+            move['arrived'] = now
+        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG:
+            return True
+        self.move, self.trail = None, []
+        if self.disturbed:
+            log.info("zoom step judged, scale kept: another face moved the picture as well")
+            return False
+        went = zoom - move['position']
+        changed = scale - move['scale']
+        if abs(went) < LEARN_MIN_ZOOM or abs(changed) < LEARN_MIN_SIZE:
+            log.info("zoom step judged: went %+d counts, face height ln %+.3f, too little to learn from", went, changed)
+            if self.c is None and self.probe < ZOOM_PROBE * 2 ** PROBE_DOUBLINGS:
+                self.probe *= 2
+            return False
+        measured = changed / went
+        old = self.c
+        if measured <= 0:
+            log.info("zoom step judged: the face got smaller going %+d counts, scale kept", went)
+            return False
+        if old is None:
+            self.c = measured
+        else:
+            low, high = old / SCALE_STEP, old * SCALE_STEP
+            self.c = old + SCALE_SMOOTHING * (min(max(measured, low), high) - old)
+        log.info("zoom step judged: went %+d counts, size error %.3f -> %.3f, ln face height per 1000 counts %s -> %.0f",
+                 went, move['size'], move['size'] - changed, "unknown" if old is None else f"{old * 1000:.0f}",
+                 self.c * 1000)
+        return False
+
+    def update(self, size, tolerance, delay, now):
+        """True when a step should start now."""
+        if self.move is not None:
+            return False
+        if abs(size) <= tolerance:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        return now - self.since >= delay
+
+    def plan(self, now, size, scale, zoom):
+        """Starts a step; returns the zoom position to go to, None when there is nowhere to go."""
+        self.since = None
+        # A zoom in is limited to what the face box can take, as it is held otherwise.
+        want = STEP_GAIN * (min(size, math.log(EDGE_AHEAD)) if size > 0 else size)
+        delta = round(want / self.c) if self.c is not None else (self.probe if size > 0 else -self.probe)
+        target = min(max(zoom + delta, 0), ZOOM_MAX)
+        if abs(target - zoom) < 1:
+            return None
+        log.info("zoom step: from %d to %d, size error %.3f, ln face height per 1000 counts %s",
+                 zoom, target, size, "unknown" if self.c is None else f"{self.c * 1000:.0f}")
+        self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target}
+        self.trail, self.disturbed = [], False
+        return target
+
+
 class Tracker:
     """observe() takes detections as they arrive, step() answers what the
     camera should do at this moment. Neither sends anything."""
@@ -629,6 +740,7 @@ class Tracker:
         self.s = settings
         self.place, self.zoom = Pulser(), Axis()    # place: pan and tilt together
         self.aim = Aimer()
+        self.zoomer = Zoomer()
         self.aspect = 1.0
         self.followed = None
         self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
@@ -643,7 +755,7 @@ class Tracker:
         self.last_box = None  # where the followed faces were last seen, for the log of a loss
 
     def reset(self):
-        for axis in (self.place, self.zoom, self.aim):
+        for axis in (self.place, self.zoom, self.aim, self.zoomer):
             axis.reset()
         self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
         self.scale = self.extent = self.last_box = None
@@ -678,6 +790,7 @@ class Tracker:
         if self.ids is not None and ids != self.ids:
             self.place.disturb()
             self.aim.disturb()
+            self.zoomer.disturb()
         self.ids = ids
         _, want_h, eye_line, goal_x = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
@@ -743,7 +856,7 @@ class Tracker:
             self.place.reset(), self.zoom.reset()
             return Drive(), 'no_face', None
         if closed_loop and (position is None or now - position['at'] > POSITION_STALE):
-            self.place.reset(), self.zoom.reset(), self.aim.reset()
+            self.place.reset(), self.zoom.reset(), self.aim.reset(), self.zoomer.reset()
             return Drive(), 'no_position', None
         x, eye_y, size = self.seen
         goal = self.goal()
@@ -786,14 +899,31 @@ class Tracker:
         # held while it would put the face out of the picture, and goes on as
         # soon as the pan and tilt have brought it in again.
         hold = size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
-        if s.max_zoom < 0:
+        zoom, zoom_to, zoom_busy = False, None, False
+        quick = 0.0 if placing or plan or self.held else delay
+        if closed_loop:
+            # Zoom goes by position as well, once the camera has given its zoom.
+            if s.max_zoom < 0 or position.get('zoom') is None or now - (position.get('zoom_at') or 0) > POSITION_STALE:
+                self.zoomer.reset()
+            else:
+                zoom_busy = self.zoomer.judge(now, self.scale, position['zoom'])
+                if not zoom_busy and not hold and self.zoomer.update(size, tolerance, quick, now):
+                    zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'])
+                    zoom_busy = zoom_to is not None
+        elif s.max_zoom < 0:
             self.zoom.reset()
-            zoom = False
         elif hold:
             self.zoom.reset()
-            zoom = False
         else:
-            zoom = self.zoom.update(size, tolerance, 0.0 if placing or plan or self.held else delay, now, lag)
+            zoom = self.zoom.update(size, tolerance, quick, now, lag)
+        if hold != self.held:
+            if hold:
+                left, top, right, bottom = self.extent
+                log.info("zoom held: a zoom of %.2f would take the face box (left %.2f top %.2f right %.2f "
+                         "bottom %.2f) out of the picture, size error %.3f", min(math.exp(size), EDGE_AHEAD),
+                         left, top, right, bottom, size)
+            else:
+                log.info("zoom released: the face box fits a zoom again")
         self.held = hold
 
         drive = Drive()
@@ -809,12 +939,14 @@ class Tracker:
             drive.zoom = 1 if size > 0 else -1
             drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
         drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed,
-                      drive.pan_for, drive.tilt_for, drive.to)
-        if placing or plan or zoom:
+                      drive.pan_for, drive.tilt_for, drive.to, zoom_to)
+        if placing or plan or zoom or zoom_busy:
             return drive, 'moving', None
         waits = [w for w in (a.waiting(s.delay, now) for a in (self.place, self.zoom)) if w is not None]
         if closed_loop and self.aim.since is not None:
             waits.append(max(0.0, delay - (now - self.aim.since)))
+        if closed_loop and self.zoomer.since is not None:
+            waits.append(max(0.0, quick - (now - self.zoomer.since)))
         if waits:
             return drive, 'waiting', min(waits)
         return drive, 'in_position', None

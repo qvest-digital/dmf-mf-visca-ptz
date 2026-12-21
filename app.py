@@ -394,6 +394,10 @@ class ViscaController:
         self.send_visca(b'\x01\x06\x02' + bytes([p, t]) + self._to_nibbles(int(pan) & 0xFFFF)
                         + self._to_nibbles(int(tilt) & 0xFFFF))
 
+    def zoom_to(self, position):
+        """Goes to a zoom position, in the camera's own units, and stops there."""
+        self.send_visca(b'\x01\x04\x47' + self._to_nibbles(int(position) & 0xFFFF))
+
     def zoom(self, action, z_override=None):
         z = int(z_override) if z_override is not None else self.zoom_speed
         z = max(0, min(7, z))
@@ -792,7 +796,8 @@ class Follower:
         pos = ptz.position
         if pos['pan'] is None or pos['tilt'] is None or pos['pan_at'] is None:
             return None
-        return {'pan': pos['pan'], 'tilt': pos['tilt'], 'at': pos['pan_at']}
+        return {'pan': pos['pan'], 'tilt': pos['tilt'], 'at': pos['pan_at'],
+                'zoom': pos['zoom'], 'zoom_at': pos['zoom_at']}
 
     def tick(self, now):
         if not self.enabled:
@@ -835,7 +840,14 @@ class Follower:
             elif (pt != self.last_pt or due) and not pulsing:
                 ptz.move_raw(*pt[:2], pt[2], pt[3])
                 self.last_pt, self.sent_at, sent, moved = pt, now, True, True
-            if self.settings.max_zoom < 0:
+            if self.closed_loop() and self.settings.max_zoom >= 0:
+                # A zoom to a position ends itself, which a stop would cut
+                # short, so nothing is refreshed.
+                if drive.zoom_to is not None:
+                    ptz.zoom_to(drive.zoom_to)
+                    sent = True
+                send_zoom = False
+            elif self.settings.max_zoom < 0:
                 # With zoom off the camera's zoom is left alone, a zoom
                 # already in motion apart, which is stopped once. The drive
                 # may predate the switch, so it is not what is sent.

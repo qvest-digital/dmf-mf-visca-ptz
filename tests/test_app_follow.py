@@ -95,6 +95,36 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual(pan, follow.PROBE_COUNTS)
         self.assertEqual(absolute[0][10:14], bytes(4), "tilt is inside the dead zone and stays")
 
+    def small_face(self, now):
+        # A face at the shot's place but far smaller than the shot wants.
+        self.f.tracker.observe(Detection([Face(1, 0.99, 0.5, 0.26, 0.25, 0.03, 0.04)], 10, now))
+        app.ptz.position.update(pan_at=now, zoom_at=now)
+
+    def test_with_the_cameras_position_a_zoom_goes_to_an_absolute_position(self):
+        self.aim()
+        app.ptz.position.update(zoom=3000, zoom_at=0.0)
+        self.f.settings.update({'max_zoom': 1, 'delay': 0.0})
+        for now in (0.0, 0.5):
+            self.small_face(now)
+            self.f.tick(now)
+        zoom = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 47')]
+        self.assertEqual(len(zoom), 1)
+        # 81 01 04 47 then four nibbles of position.
+        self.assertEqual(sum(n << (4 * (3 - i)) for i, n in enumerate(zoom[0][4:8])), 3000 + follow.ZOOM_PROBE)
+
+    def test_with_the_cameras_position_no_zoom_command_cuts_a_zoom_step_short(self):
+        self.aim()
+        app.ptz.position.update(zoom=3000, zoom_at=0.0)
+        self.f.settings.update({'max_zoom': 1, 'delay': 0.0})
+        for now in (0.0, 0.5):
+            self.small_face(now)
+            self.f.tick(now)
+        self.packets()
+        for now in (1.0, 2.0, 3.0):
+            self.small_face(now)
+            self.f.tick(now)
+        self.assertEqual([p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')], [])
+
     def test_with_the_cameras_position_no_stop_cuts_a_step_short(self):
         self.aim()
         for now in (0.0, 0.5, 1.2):

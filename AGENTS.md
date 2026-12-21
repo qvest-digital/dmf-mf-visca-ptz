@@ -62,6 +62,14 @@ stood still and `PICTURE_LAG` has passed. A stop must not be sent while a step
 runs (`Follower._send`). Without a position nothing pans or tilts and the
 state is `no_position`.
 
+Zoom goes by position too (`Zoomer`): a step is an absolute zoom
+(`ViscaController.zoom_to`, VISCA zoom direct, which has no speed, so
+`max_zoom` only switches it on), learning `c`, the ln of the face's height one
+count changes it by, from each step, with `ZOOM_PROBE` as the first step. A zoom
+in is limited to `EDGE_AHEAD` and held while the face box would leave the
+picture (`fits_after`); a hold and its release are logged. No zoom command,
+stop included, is sent while a zoom step runs.
+
 Decisions that look odd and are deliberate:
 
 - Pan and tilt are timed pulses (`Pulser`), not a move that waits for the
