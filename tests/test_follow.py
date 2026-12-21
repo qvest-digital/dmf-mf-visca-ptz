@@ -1162,3 +1162,108 @@ class ClosedZoom(unittest.TestCase):
             t.observe(Detection([Face(1, 0.99, 0.5, 0.26, 0.25, 0.03, 0.04)], 20, now))
             drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
             self.assertIsNone(drive.zoom_to)
+
+
+class ClosedPanAndZoom(unittest.TestCase):
+    """A camera that pans and zooms at once, each at its own speed. A face sits
+    PAN_AT counts off to the side in the world; how far it is from the middle of
+    the picture is that distance over the counts a picture side spans, which is
+    K counts per face height over the face's height, and the face's height
+    grows with the zoom."""
+
+    K = 300.0
+    PICTURE_DELAY = 0.3
+
+    def run_loop(self, pan_at=900.0, c=4e-4, h0=0.04, seconds=60.0, shot='waist_shot', then=None):
+        """then is (seconds, pan_at, size factor): the face moves to another place and size once that long has passed."""
+        s = Settings()
+        s.update({'delay': 0.0, 'max_pan': 12, 'max_tilt': 12, 'max_zoom': 1})
+        s.shot = shot
+        want_h, eye_line, goal_x = follow.SHOTS[shot][1:]
+        t = Tracker(s)
+        pan = ptarget = 0.0
+        zoom = ztarget = 3000.0
+        history, away, steps = [], [], []
+        now = 100.0
+        while now < 100.0 + seconds:
+            now += 0.1
+            pan += max(-40.0, min(40.0, ptarget - pan))
+            zoom += max(-150.0, min(150.0, ztarget - zoom))
+            history.append((now, pan, zoom))
+            shown = [h for h in history if h[0] <= now - self.PICTURE_DELAY]
+            _, spn, szm = shown[-1] if shown else history[-1]
+            if then is not None and now - 100.0 > then[0]:
+                pan_at, h0, then = then[1], h0 * then[2], None
+            h = h0 * math.exp(c * (szm - 3000.0))
+            x = goal_x + (pan_at - spn) * h / self.K
+            outside = not 0.03 < x < 0.97
+            away.append(outside)
+            if outside:
+                t.observe(Detection([], 20, now))
+            else:
+                t.observe(Detection([Face(1, 0.99, x, eye_line + 0.12 * h, eye_line, 0.8 * h, h)], 20, now))
+            position = {'pan': round(pan), 'tilt': 0, 'at': now, 'zoom': round(zoom), 'zoom_at': now}
+            drive, state, wait = t.step(now, position, True)
+            if drive.to is not None:
+                steps.append(('pan', now, abs(ztarget - zoom) > 50))
+                ptarget = drive.to[0]
+            if drive.zoom_to is not None:
+                steps.append(('zoom', now, abs(ptarget - pan) > 5))
+                ztarget = drive.zoom_to
+        return t, x - goal_x, math.log(want_h / h), away, steps
+
+    def test_a_small_face_off_to_the_side_ends_on_its_mark_without_leaving_the_picture(self):
+        _, ex, size, away, _ = self.run_loop()
+        self.assertFalse(any(away))
+        self.assertLess(abs(ex), 0.05)
+        self.assertLess(abs(size), 0.05)
+
+    def test_once_the_scales_are_known_pan_and_zoom_run_at_the_same_time(self):
+        # Once settled the face steps back and to the side: pan and zoom both have work.
+        t, _, size, away, steps = self.run_loop(seconds=90.0, then=(45.0, 1100.0, 0.5))
+        self.assertFalse(any(away))
+        self.assertLess(abs(size), 0.05)
+        self.assertIsNotNone(t.zoomer.c)
+        self.assertIsNotNone(t.aim.k['pan'])
+        # A pan step planned while a zoom is on its way, or the other way round.
+        self.assertTrue(any(together for _, _, together in steps), steps)
+
+    def test_a_big_zoom_out_with_the_face_off_to_the_side_does_not_lose_the_face(self):
+        _, ex, size, away, _ = self.run_loop(pan_at=120.0, h0=0.5, shot='knee_shot')
+        self.assertFalse(any(away))
+        self.assertLess(abs(ex), 0.05)
+        self.assertLess(abs(size), 0.05)
+
+
+class AimerWithAZoomOnItsWay(unittest.TestCase):
+    def scene(self, x=0.6, goal_x=0.25, height=0.1):
+        return {'x': x, 'eye_y': 0.5, 'scale': math.log(height), 'goal_x': goal_x, 'goal_y': 0.5, 'aspect': 1.0}
+
+    def aimer(self):
+        a = follow.Aimer()
+        a.k = {'pan': 300.0, 'tilt': -300.0}
+        return a
+
+    def test_a_step_is_sized_for_the_picture_the_zoom_will_make(self):
+        # The goal is off the middle, so a zoom about the middle moves it: counts to go change.
+        scene = self.scene()
+        errors = {'pan': 0.35, 'tilt': 0.0}
+        position = {'pan': 0, 'tilt': 0}
+        plain = self.aimer().plan(0.0, errors, scene, position, {'pan': 12, 'tilt': 12}, 0.03, lambda e, t: 1)
+        coming = self.aimer().plan(0.0, errors, scene, position, {'pan': 12, 'tilt': 12}, 0.03, lambda e, t: 1,
+                                   zoomed=math.log(2))
+        # After a zoom of 2 the face is 0.45 off the goal, and a picture side holds half as many counts per face height.
+        self.assertEqual(plain['pan'][0], round(follow.STEP_GAIN * 0.35 * 300 / 0.1))
+        self.assertEqual(coming['pan'][0], round(follow.STEP_GAIN * 0.45 * 300 / 0.2))
+
+    def test_a_step_is_not_judged_while_a_zoom_still_changes_the_picture(self):
+        a = self.aimer()
+        errors = {'pan': 0.35, 'tilt': 0.0}
+        scene = self.scene()
+        a.plan(0.0, errors, scene, {'pan': 0, 'tilt': 0}, {'pan': 12, 'tilt': 12}, 0.03, lambda e, t: 1)
+        position = {'pan': a.move['target']['pan'], 'tilt': 0}
+        self.assertTrue(a.judge(1.0, errors, scene, position))       # arrived, the picture lagging
+        self.assertTrue(a.judge(3.0, errors, scene, position, waiting=True))
+        self.assertIsNotNone(a.move)
+        self.assertFalse(a.judge(3.0, errors, scene, position))
+        self.assertIsNone(a.move)

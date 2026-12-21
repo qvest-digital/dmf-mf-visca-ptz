@@ -562,8 +562,9 @@ class Aimer:
         return bool(old) and all(abs(old[-1][1] - p) < STATIONARY and abs(old[-1][2] - q) < STATIONARY
                                  for _, p, q in self.trail)
 
-    def judge(self, now, errors, scene, position):
-        """Learns from the step in progress once it is over; True while it is not."""
+    def judge(self, now, errors, scene, position, waiting=False):
+        """Learns from the step in progress once it is over; True while it is not.
+        waiting holds the judgment, as a zoom is still changing the picture."""
         move = self.move
         if move is None:
             return False
@@ -575,7 +576,7 @@ class Aimer:
         arrived = all(abs(position[a] - target[a]) <= ARRIVED for a in target) or self.stopped(now, position)
         if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
             move['arrived'] = now
-        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG:
+        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG or waiting:
             return True
         self.move, self.trail = None, []
         if self.disturbed:
@@ -619,11 +620,21 @@ class Aimer:
             self.since = now
         return now - self.since >= delay
 
-    def plan(self, now, errors, scene, position, tops, tolerance, speed_for):
+    def probing(self, errors, tolerance):
+        """True when a step now would have to probe an axis for its scale."""
+        return any(abs(error) > tolerance * AXIS_SHARE and self.k[axis] is None for axis, error in errors.items())
+
+    def plan(self, now, errors, scene, position, tops, tolerance, speed_for, zoomed=0.0):
         """Starts a step on every axis that is far enough off; returns
-        {axis: (target position, speed)}."""
+        {axis: (target position, speed)}. zoomed is the ln of the factor a zoom
+        still on its way will make the picture bigger by: the step is sized for
+        the picture as it will be by the time the camera gets there."""
         plan = {}
         height = math.exp(scene['scale'])
+        now_errors = errors
+        if abs(zoomed) > ZOOM_NEGLIGIBLE:
+            errors = zoomed_errors(scene, zoomed)
+            height *= math.exp(zoomed)
         for axis, error in errors.items():
             if abs(error) <= tolerance * AXIS_SHARE:
                 continue
@@ -639,8 +650,9 @@ class Aimer:
                 log.info("step: %s from %d to %d at speed %d, error %.3f, counts per face height %s",
                          axis, position[axis], target, speed, errors[axis],
                          "unknown" if self.k[axis] is None else f"{self.k[axis]:.0f}")
-            self.move = {'at': now, 'arrived': None, 'errors': dict(errors), 'scene': scene,
-                         'position': {a: position[a] for a in errors}, 'target': {a: t for a, (t, _) in plan.items()}}
+            self.move = {'at': now, 'arrived': None, 'errors': dict(now_errors), 'scene': scene,
+                         'position': {a: position[a] for a in errors}, 'target': {a: t for a, (t, _) in plan.items()},
+                         'probing': any(self.k[a] is None for a in plan)}
             self.trail, self.disturbed = [], False
         return plan
 
@@ -673,6 +685,12 @@ class Zoomer:
 
     def busy(self):
         return self.move is not None
+
+    def expected(self, zoom):
+        """The ln of the factor the step in progress still makes the picture bigger by."""
+        if self.move is None or self.c is None:
+            return 0.0
+        return self.c * (self.move['target'] - zoom)
 
     def stopped(self, now, zoom):
         self.trail = [(t, z) for t, z in self.trail + [(now, zoom)] if now - t <= STATIONARY_FOR + 0.2]
@@ -761,7 +779,8 @@ class Zoomer:
             return None
         log.info("zoom step: from %d to %d, size error %.3f, room for %.2f, ln face height per 1000 counts %s",
                  zoom, target, size, math.exp(ahead), "unknown" if self.c is None else f"{self.c * 1000:.3f}")
-        self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target}
+        self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target,
+                     'probing': self.c is None}
         self.trail, self.disturbed = [], False
         return target
 
@@ -918,48 +937,59 @@ class Tracker:
         zoom_ok = (closed_loop and s.max_zoom >= 0 and position.get('zoom') is not None
                    and now - (position.get('zoom_at') or 0) <= POSITION_STALE)
         zoom_busy = zoom_ok and self.zoomer.judge(now, self.scale, position['zoom'])
-        zoom_start = False
+        # A zoom in multiplies how far the face is from the middle, so with the
+        # timed pulses it is held while it would put the face out of the
+        # picture. Going by position it is only kept to the room there is.
+        hold = not closed_loop and size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
+        ahead = math.log(min(max(room_for(self.extent), MIN_ZOOM_FACTOR), EDGE_AHEAD))
+        zoom_to = None
         if closed_loop:
-            placing = self.aim.judge(now, errors, self.scene(), position)
-            aim_start = self.aim.update(distance, tolerance, delay, now) if not placing else False
-            # Zoom and pan and tilt take turns: a zoom shifts the picture, which a
-            # pan or tilt step would learn its scale from, and a step planned on a
-            # picture that is about to change overshoots. A zoom out goes first, as
-            # it only brings the face towards the middle.
-            zoom_start = zoom_ok and self.zoomer.update(size, tolerance, delay, now) and not placing and not zoom_busy
-            if zoom_busy:
-                aim_start = False
-            elif aim_start and zoom_start:
+            placing = self.aim.judge(now, errors, self.scene(), position, waiting=zoom_busy)
+            aim_wants = not placing and self.aim.update(distance, tolerance, delay, now)
+            zoom_wants = zoom_ok and self.zoomer.update(size, tolerance, delay, now) and not zoom_busy
+            # Zoom and pan and tilt run together, the pan and tilt steps sized for
+            # the picture as the zoom will leave it. A step that has to learn its
+            # scale runs alone, as the other one moves the picture it learns from;
+            # of two such at once a zoom out goes first, as it only brings the face
+            # towards the middle.
+            aim_probes = aim_wants and self.aim.probing(errors, tolerance)
+            zoom_probes = zoom_wants and self.zoomer.c is None
+            if zoom_busy and self.zoomer.move['probing']:
+                aim_wants = False
+            if placing and self.aim.move['probing']:
+                zoom_wants = False
+            if zoom_busy and aim_probes:
+                aim_wants = False
+            if placing and zoom_probes:
+                zoom_wants = False
+            if aim_wants and zoom_wants and (aim_probes or zoom_probes):
                 if size < 0:
-                    aim_start = False
+                    aim_wants = False
                 else:
-                    zoom_start = False
-            if aim_start:
+                    zoom_wants = False
+            if not zoom_ok:
+                self.zoomer.reset()
+            elif zoom_wants:
+                zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
+                zoom_busy = zoom_to is not None
+            if aim_wants:
+                coming = self.zoomer.expected(position['zoom']) if zoom_busy else 0.0
                 plan = self.aim.plan(now, errors, self.scene(), position, tops, tolerance,
-                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
+                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT), coming)
                 # An axis that is near keeps where it is.
-                to = (plan['pan'][0] if 'pan' in plan else position['pan'],
-                      plan['tilt'][0] if 'tilt' in plan else position['tilt'])
+                if plan:
+                    to = (plan['pan'][0] if 'pan' in plan else position['pan'],
+                          plan['tilt'][0] if 'tilt' in plan else position['tilt'])
         else:
             self.place.learn(now, errors, self.scene())
             placing = self.place.busy(now)
             if self.place.update(distance, tolerance, delay, now):
                 plan = self.place.plan(now, errors, self.scene(), tops, tolerance,
                                        lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
-        # A zoom in multiplies how far the face is from the middle, so it is
-        # held while it would put the face out of the picture, and goes on as
-        # soon as the pan and tilt have brought it in again.
-        hold = not closed_loop and size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
-        ahead = math.log(min(max(room_for(self.extent), MIN_ZOOM_FACTOR), EDGE_AHEAD))
-        zoom, zoom_to = False, None
+        zoom = False
         quick = 0.0 if placing or plan or self.held else delay
         if closed_loop:
-            # Zoom goes by position as well, once the camera has given its zoom.
-            if not zoom_ok:
-                self.zoomer.reset()
-            elif zoom_start:
-                zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
-                zoom_busy = zoom_to is not None
+            pass
         elif s.max_zoom < 0:
             self.zoom.reset()
         elif hold:
