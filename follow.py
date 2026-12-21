@@ -751,7 +751,7 @@ class Zoomer:
         """Starts a step of at most ahead, the ln of the factor a zoom in may make; returns the zoom
         position to go to, None when there is nowhere to go."""
         self.since = None
-        want = STEP_GAIN * (min(size, ahead) if size > 0 else size)
+        want = STEP_GAIN * (min(size, ahead) if size > 0 else max(size, -math.log(EDGE_AHEAD)))
         delta = round(want / self.c) if self.c is not None else (self.probe if size > 0 else -self.probe)
         target = min(max(zoom + delta, 0), ZOOM_MAX)
         direction = 1 if delta > 0 else -1
@@ -915,9 +915,26 @@ class Tracker:
         # Outside the circle both axes work towards it, but an axis that is
         # already close in leaves its error alone instead of nudging at speed 1.
         plan, to = {}, None
+        zoom_ok = (closed_loop and s.max_zoom >= 0 and position.get('zoom') is not None
+                   and now - (position.get('zoom_at') or 0) <= POSITION_STALE)
+        zoom_busy = zoom_ok and self.zoomer.judge(now, self.scale, position['zoom'])
+        zoom_start = False
         if closed_loop:
             placing = self.aim.judge(now, errors, self.scene(), position)
-            if not placing and self.aim.update(distance, tolerance, delay, now):
+            aim_start = self.aim.update(distance, tolerance, delay, now) if not placing else False
+            # Zoom and pan and tilt take turns: a zoom shifts the picture, which a
+            # pan or tilt step would learn its scale from, and a step planned on a
+            # picture that is about to change overshoots. A zoom out goes first, as
+            # it only brings the face towards the middle.
+            zoom_start = zoom_ok and self.zoomer.update(size, tolerance, delay, now) and not placing and not zoom_busy
+            if zoom_busy:
+                aim_start = False
+            elif aim_start and zoom_start:
+                if size < 0:
+                    aim_start = False
+                else:
+                    zoom_start = False
+            if aim_start:
                 plan = self.aim.plan(now, errors, self.scene(), position, tops, tolerance,
                                      lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
                 # An axis that is near keeps where it is.
@@ -934,17 +951,15 @@ class Tracker:
         # soon as the pan and tilt have brought it in again.
         hold = not closed_loop and size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
         ahead = math.log(min(max(room_for(self.extent), MIN_ZOOM_FACTOR), EDGE_AHEAD))
-        zoom, zoom_to, zoom_busy = False, None, False
+        zoom, zoom_to = False, None
         quick = 0.0 if placing or plan or self.held else delay
         if closed_loop:
             # Zoom goes by position as well, once the camera has given its zoom.
-            if s.max_zoom < 0 or position.get('zoom') is None or now - (position.get('zoom_at') or 0) > POSITION_STALE:
+            if not zoom_ok:
                 self.zoomer.reset()
-            else:
-                zoom_busy = self.zoomer.judge(now, self.scale, position['zoom'])
-                if not zoom_busy and self.zoomer.update(size, tolerance, quick, now):
-                    zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
-                    zoom_busy = zoom_to is not None
+            elif zoom_start:
+                zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
+                zoom_busy = zoom_to is not None
         elif s.max_zoom < 0:
             self.zoom.reset()
         elif hold:

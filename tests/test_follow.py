@@ -1085,11 +1085,12 @@ class ClosedZoom(unittest.TestCase):
     def test_a_face_at_the_edge_is_still_zoomed_in_by_a_small_step(self):
         s = Settings()
         s.update({'delay': 0.0, 'max_zoom': 1})
+        s.shot = 'medium_long_shot'
         t = Tracker(s)
         zoom_to = None
         for now in (1.0, 1.1):
-            # A small face close to the top of the picture: no zoom in has room, yet it has to be done.
-            t.observe(Detection([Face(1, 0.99, 0.5, 0.05, 0.06, 0.03, 0.04)], 20, now))
+            # A small face on its mark near the top of the picture: only the zoom is left.
+            t.observe(Detection([Face(1, 0.99, 0.5, 0.15 + 0.12 * 0.04, 0.15, 0.03, 0.04)], 20, now))
             drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
             zoom_to = drive.zoom_to if drive.zoom_to is not None else zoom_to
         self.assertEqual(zoom_to, 3000 + follow.ZOOM_PROBE)
@@ -1123,6 +1124,35 @@ class ClosedZoom(unittest.TestCase):
         self.assertEqual(z.end[1], 9002)
         self.assertIsNone(z.plan(7.0, 1.0, 0.0, 9002, 0.2))
         self.assertIsNotNone(z.plan(7.0, -1.0, 0.0, 9002, 0.2))
+
+    def test_pan_and_zoom_take_turns_and_a_zoom_out_goes_first(self):
+        def first_drive(face_h, face_cx):
+            s = Settings()
+            s.update({'delay': 0.0, 'max_zoom': 1})
+            s.shot = 'waist_shot'
+            t = Tracker(s)
+            for now in (1.0, 1.1):
+                t.observe(Detection([Face(1, 0.99, face_cx, 0.25 + 0.12 * face_h, 0.25, 0.8 * face_h, face_h)], 20, now))
+                drive, state, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
+                if drive.to is not None or drive.zoom_to is not None:
+                    return t, drive
+            self.fail("nothing moved")
+        # Too small and off to the side: the face is placed first, the zoom waits.
+        t, drive = first_drive(0.1, 0.9)
+        self.assertIsNotNone(drive.to)
+        self.assertIsNone(drive.zoom_to)
+        t.step(1.2, {'pan': 0, 'tilt': 0, 'at': 1.2, 'zoom': 3000, 'zoom_at': 1.2}, True)
+        self.assertIsNone(t.step(1.3, {'pan': 0, 'tilt': 0, 'at': 1.3, 'zoom': 3000, 'zoom_at': 1.3}, True)[0].zoom_to)
+        # Too big and off to the side: the zoom out goes first.
+        _, drive = first_drive(0.6, 0.9)
+        self.assertIsNotNone(drive.zoom_to)
+        self.assertIsNone(drive.to)
+
+    def test_a_zoom_out_step_is_limited_like_a_zoom_in(self):
+        t = Tracker(Settings())
+        t.zoomer.c = 0.2e-3
+        target = t.zoomer.plan(1.0, -1.5, 0.0, 9000, 0.2)
+        self.assertEqual(9000 - target, round(follow.STEP_GAIN * math.log(follow.EDGE_AHEAD) / 0.2e-3))
 
     def test_zoom_off_zooms_nothing(self):
         s = Settings()
