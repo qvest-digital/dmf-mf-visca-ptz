@@ -1076,17 +1076,26 @@ class ClosedZoom(unittest.TestCase):
             self.assertIsNone(drive.zoom_to)
             self.assertEqual(drive.zoom, 0)
 
-    def test_a_zoom_the_face_box_cannot_take_is_held_and_the_log_says_why(self):
+    def test_a_face_at_the_edge_is_still_zoomed_in_by_a_small_step(self):
         s = Settings()
         s.update({'delay': 0.0, 'max_zoom': 1})
         t = Tracker(s)
-        with self.assertLogs('follow', 'INFO') as logged:
-            for now in (1.0, 1.1):
-                # A small face close to the top of the picture: zooming in would take it out.
-                t.observe(Detection([Face(1, 0.99, 0.5, 0.05, 0.06, 0.03, 0.04)], 20, now))
-                drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
-                self.assertIsNone(drive.zoom_to)
-        self.assertEqual(len([m for m in logged.output if 'zoom held' in m]), 1)
+        zoom_to = None
+        for now in (1.0, 1.1):
+            # A small face close to the top of the picture: no zoom in has room, yet it has to be done.
+            t.observe(Detection([Face(1, 0.99, 0.5, 0.05, 0.06, 0.03, 0.04)], 20, now))
+            drive, _, _ = t.step(now, {'pan': 0, 'tilt': 0, 'at': now, 'zoom': 3000, 'zoom_at': now}, True)
+            zoom_to = drive.zoom_to if drive.zoom_to is not None else zoom_to
+        self.assertEqual(zoom_to, 3000 + follow.ZOOM_PROBE)
+        # Once the scale is known the step is the least the edge rule leaves.
+        t.zoomer.reset()
+        t.zoomer.c = 4e-4
+        target = t.zoomer.plan(2.0, 0.7, 0.0, 3000, math.log(follow.MIN_ZOOM_FACTOR))
+        self.assertEqual(target, 3000 + round(follow.STEP_GAIN * math.log(follow.MIN_ZOOM_FACTOR) / 4e-4))
+
+    def test_the_room_for_a_zoom_is_what_the_box_edges_leave(self):
+        self.assertAlmostEqual(follow.room_for((0.4, 0.4, 0.6, 0.6)), (0.5 - follow.EDGE_MARGIN) / 0.1)
+        self.assertLess(follow.room_for((0.4, 0.05, 0.6, 0.6)), 1.1)
 
     def test_zoom_off_zooms_nothing(self):
         s = Settings()

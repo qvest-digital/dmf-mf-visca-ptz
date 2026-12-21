@@ -107,6 +107,10 @@ ZOOM_NEGLIGIBLE = 0.02
 # is the factor instead.
 EDGE_AHEAD = 1.25
 EDGE_MARGIN = 0.02
+# With the camera's position read back a zoom in is never held: a step is only
+# kept to the factor the face box has room for, and never below this, as the
+# pan and tilt follow it in and a face already on its mark has to zoom anyway.
+MIN_ZOOM_FACTOR = 1.05
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
 # With the camera's position read back, pan and tilt go to an absolute position
@@ -380,6 +384,13 @@ def zoomed_errors(scene, zoomed):
     y = 0.5 + (scene['eye_y'] - 0.5) * k
     return {'pan': (x - scene['goal_x']) * max(scene['aspect'], 1.0),
             'tilt': (y - scene['goal_y']) * max(1.0 / scene['aspect'], 1.0)}
+
+
+def room_for(extent):
+    """The largest factor a zoom about the middle of the frame can make a box
+    (left, top, right, bottom, in fractions of the picture) bigger by and keep
+    it inside, less EDGE_MARGIN."""
+    return min((0.5 - EDGE_MARGIN) / max(abs(edge - 0.5), 1e-6) for edge in extent)
 
 
 def fits_after(extent, factor):
@@ -716,17 +727,17 @@ class Zoomer:
             self.since = now
         return now - self.since >= delay
 
-    def plan(self, now, size, scale, zoom):
-        """Starts a step; returns the zoom position to go to, None when there is nowhere to go."""
+    def plan(self, now, size, scale, zoom, ahead):
+        """Starts a step of at most ahead, the ln of the factor a zoom in may make; returns the zoom
+        position to go to, None when there is nowhere to go."""
         self.since = None
-        # A zoom in is limited to what the face box can take, as it is held otherwise.
-        want = STEP_GAIN * (min(size, math.log(EDGE_AHEAD)) if size > 0 else size)
+        want = STEP_GAIN * (min(size, ahead) if size > 0 else size)
         delta = round(want / self.c) if self.c is not None else (self.probe if size > 0 else -self.probe)
         target = min(max(zoom + delta, 0), ZOOM_MAX)
         if abs(target - zoom) < 1:
             return None
-        log.info("zoom step: from %d to %d, size error %.3f, ln face height per 1000 counts %s",
-                 zoom, target, size, "unknown" if self.c is None else f"{self.c * 1000:.0f}")
+        log.info("zoom step: from %d to %d, size error %.3f, room for %.2f, ln face height per 1000 counts %s",
+                 zoom, target, size, math.exp(ahead), "unknown" if self.c is None else f"{self.c * 1000:.0f}")
         self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target}
         self.trail, self.disturbed = [], False
         return target
@@ -898,7 +909,8 @@ class Tracker:
         # A zoom in multiplies how far the face is from the middle, so it is
         # held while it would put the face out of the picture, and goes on as
         # soon as the pan and tilt have brought it in again.
-        hold = size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
+        hold = not closed_loop and size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
+        ahead = math.log(min(max(room_for(self.extent), MIN_ZOOM_FACTOR), EDGE_AHEAD))
         zoom, zoom_to, zoom_busy = False, None, False
         quick = 0.0 if placing or plan or self.held else delay
         if closed_loop:
@@ -907,8 +919,8 @@ class Tracker:
                 self.zoomer.reset()
             else:
                 zoom_busy = self.zoomer.judge(now, self.scale, position['zoom'])
-                if not zoom_busy and not hold and self.zoomer.update(size, tolerance, quick, now):
-                    zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'])
+                if not zoom_busy and self.zoomer.update(size, tolerance, quick, now):
+                    zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
                     zoom_busy = zoom_to is not None
         elif s.max_zoom < 0:
             self.zoom.reset()

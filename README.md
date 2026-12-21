@@ -171,8 +171,8 @@ has caught up. How many position units a picture side spans is learned from the
 steps, direction of counting included; the first step is a small probe. Zoom
 goes the same way, to an absolute zoom position at the camera's own zoom speed,
 so the Max zoom setting only switches it on (-1 is off); it learns how much a
-count of zoom changes the face's height, and a zoom in is held while the face
-would leave the picture. Without the camera's position nothing pans or tilts and
+count of zoom changes the face's height. A zoom in step is kept to the factor
+the face box has room for, at least 1.05, so a face on its mark still zooms. Without the camera's position nothing pans or tilts and
 the state reads "Camera position unknown". Otherwise pan and tilt move in timed
 pulses and zoom in a continuous move, as follows.
 
