@@ -155,7 +155,7 @@ and Stop (or gamepad A) ends it.
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
-  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used. By position, pan and tilt use the speeds that make both end together and the zoom only knows on and off (-1)
+  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used. Zoom -1 is off. By position, the speeds are chosen so that pan, tilt and zoom end together
   Wait before moving     1 s          An error has to last this long before the camera starts
   Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone
   Minimum confidence     0.6          Faces below it are ignored
@@ -170,7 +170,7 @@ The page says which of two ways the camera is moved.
 (see the camera protocol notes below). The zoom position gives the
 magnification of the lens, and with it how many counts the picture spans, so
 one look at the picture gives the pan, tilt and zoom that put the face on its
-mark. The camera is sent to all three at once and ends the move itself. A zoom
+mark. All three start and end at about the same time. A zoom
 in goes only as far as the face box has room for, and the rest follows. While a
 long move runs it is aimed anew when the face has walked on. The lens is that
 of a Sony 30x camera (SRG-300H); one with another lens is better followed by
@@ -182,7 +182,9 @@ for a moment, stop, and the picture is judged a second later. How long a nudge
 runs follows from how far the last ones moved the picture; the first ones are
 short.
 
-The camera holds still when no face is seen or the stream is down. The API is
+Nothing new starts when no face is seen or the stream is down; a move under way
+ends at its place, or as a nudge after 4 seconds at the most. A zoom by position
+stops with the stream. The API is
 `GET` and `POST /api/follow`.
 
 ### HTTP API

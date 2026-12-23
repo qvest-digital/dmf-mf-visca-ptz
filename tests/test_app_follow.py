@@ -120,7 +120,38 @@ class FollowingTheCamera(unittest.TestCase):
         self.f.settings.update({'delay': 0.0})
         self.go(0.0, cx=0.6, h=0.1)
         kinds = [p[1:4] for p in self.packets()][-2:]
-        self.assertEqual(kinds, [bytes.fromhex('01 06 02'), bytes.fromhex('01 04 47')])
+        self.assertEqual(kinds, [bytes.fromhex('01 06 02'), bytes.fromhex('01 04 07')])
+
+    def test_a_zoom_is_told_again_and_stopped_at_its_place(self):
+        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, 0.6, cx=0.5, h=0.1)
+        tele = bytes.fromhex('8101 0407 21 ff')
+        self.assertEqual(zoom()[-2:], [tele, tele])
+        self.see(0.5, 0.8)
+        self.report(0.8, zoom=self.f.tracker.by_position.target['zoom'])
+        self.f.tick(0.8)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
+
+    def test_a_zoom_ends_when_it_is_switched_off(self):
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, cx=0.5, h=0.1)
+        self.packets()
+        self.f.settings.update({'max_zoom': -1})
+        self.go(0.2, 1.0, 2.0, cx=0.5, h=0.1)
+        self.assertEqual([p for p in self.packets() if p[1:3] == bytes.fromhex('01 04')], [bytes.fromhex('8101 0407 00 ff')] * 2)
+
+    def test_a_zoom_stopped_with_the_stream_does_not_go_on_when_it_is_back(self):
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, cx=0.5, h=0.1)
+        self.f.stream_state = 'error'
+        self.go(0.2, cx=0.5, h=0.1)
+        self.f.stream_state = 'connected'
+        self.packets()
+        self.f.tracker.observe(Detection([], 10, 0.3))
+        self.report(0.3)
+        self.f.tick(0.3)
+        self.assertNotIn(bytes.fromhex('8101 0407 21 ff'), self.packets())
 
     def test_nothing_cuts_a_move_to_a_position_short(self):
         self.go(0.0, 0.5, 1.2)
@@ -130,7 +161,7 @@ class FollowingTheCamera(unittest.TestCase):
         self.report(2.1)
         self.f.tick(2.1)
         self.assertEqual(self.f.state, 'no_face')
-        self.assertEqual(self.packets(), [])
+        self.assertEqual([p for p in self.packets() if p[1:3] != bytes.fromhex('01 04')], [])
 
     def test_a_camera_that_falls_silent_is_not_moved(self):
         self.go(0.0)
@@ -139,7 +170,7 @@ class FollowingTheCamera(unittest.TestCase):
             self.see(0.9, now)
             self.f.tick(now)
         self.assertEqual(self.f.state, 'no_position')
-        self.assertEqual(self.packets(), [])
+        self.assertEqual({p for p in self.packets()}, {bytes.fromhex('8101 0407 00 ff')})
 
     def test_a_camera_that_never_said_where_it_is_is_followed_by_time(self):
         self.report(0.0, pan=None, tilt=None, zoom=None)

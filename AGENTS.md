@@ -59,21 +59,25 @@ to the pod log ("go:"), which is where to read whether the constants fit.
 `ByTime` nudges one thing at a time, a zoom out first, a zoom in last, and
 judges the picture `NUDGE_SETTLE` after the stop. `rate` is how far one unit of
 speed moves the picture per second, per axis, changed by at most `RATE_STEP` per
-nudge. An axis that did not move starts over at `RATE_FIRST` when it turns around
-(`stuck`): the end of the range makes a camera look slow. A background task (`_end_nudge`) sends the stop, which `halt()` cancels.
+nudge. A background task (`_end_nudge`) sends the stop, which `halt()` cancels.
 
 Decisions that look odd and are deliberate:
 
-- No stop and no repeat is sent while going by position: the camera ends such a
-  move itself, and either would cut it short. A face lost does not stop it.
+- No stop and no repeat is sent for pan and tilt while going by position: the
+  camera ends such a move itself, and either would cut it short. A face lost does not stop it.
 - A scale learned from the picture is not used by position: a person who moves
   during a move is taken for the camera, and a scale gone wrong makes steps too
   small to correct it.
 - `COUNTS_PER_SIDE` depends on the zoom alone. Counts per face height would
   depend on how far away and how big the person is as well.
-- Pan and tilt are never timed to arrive before the zoom (`ZOOM_RATE`): the place
-  they go to is in the picture only once a zoom out has got there. VISCA zoom
-  direct has no speed, so the zoom usually ends first.
+- The zoom is not sent to a position: VISCA zoom direct has no speed and jumps.
+  It runs at a speed (`ByPosition.zoom`) until the reported position is there,
+  slower at the end, and is told again every `ZOOM_REFRESH`, stops included, as
+  a lost stop would leave it running.
+- The speeds of a move are chosen for all three to end together, from `PAN_RATE`
+  and `ZOOM_RATE`. Pan and tilt must not be there before a zoom out, as the place
+  they go to is in the picture only after it; where their lowest speed is too
+  fast for that they start later (`_release`).
 - `ZOOM_MAX` is the end of digital zoom. A camera with that off ends sooner,
   which two zooms in a row that do not begin tell; one may be a lost packet.
 - By time, nothing waits for the picture to say stop: it shows a move and its

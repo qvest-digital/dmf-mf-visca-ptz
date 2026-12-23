@@ -397,10 +397,6 @@ class ViscaController:
         self.send_visca(b'\x01\x06\x02' + bytes([p, t]) + self._to_nibbles(int(pan) & 0xFFFF)
                         + self._to_nibbles(int(tilt) & 0xFFFF))
 
-    def zoom_to(self, position):
-        """Goes to a zoom position, in the camera's own units, and stops there."""
-        self.send_visca(b'\x01\x04\x47' + self._to_nibbles(int(position) & 0xFFFF))
-
     def zoom(self, action, z_override=None):
         z = int(z_override) if z_override is not None else self.zoom_speed
         z = max(0, min(7, z))
@@ -645,6 +641,7 @@ class Follower:
     second; both only ever hold the lock briefly."""
 
     REFRESH = 1.0  # seconds after which a camera held still is told so again
+    ZOOM_REFRESH = 0.5  # the same for a zoom
     STOP_AGAIN = 0.15  # seconds after the stop of a nudge at which it is sent once more
 
     def __init__(self):
@@ -668,6 +665,7 @@ class Follower:
         self.drive = follow.Drive()
         self.by_position = None    # how the last tick drove the camera, None before the first
         self.nudge = None          # the nudge whose stop is pending
+        self.zoom, self.zoom_at = None, 0.0   # what the zoom was last told by position, and when
         self.held_at = None        # when the camera was last told to stand still, None while it need not
         self.loop_running = False
 
@@ -784,7 +782,7 @@ class Follower:
 
     def halt(self):
         with lock, ptz.sent_by('auto'):
-            self.nudge = None   # its own stop is no longer due
+            self.nudge = self.zoom = None   # a nudge's own stop is no longer due
             for _ in range(2):
                 ptz.move('stop')
                 ptz.zoom('stop')
@@ -816,6 +814,7 @@ class Follower:
             self.by_position = by_position
         if self.stream_state != 'connected':
             drive, state, wait = follow.Drive(), 'no_stream', None
+            self.tracker.reset_moves()   # or a zoom stopped now would go on later
         else:
             drive, state, wait = self.tracker.step(now, self.position() if by_position else None, by_position)
         if state == 'no_face' and self.state != 'no_face' and not by_position:
@@ -825,16 +824,19 @@ class Follower:
         self.drive, self.state, self.wait = drive, state, wait
         try:
             if by_position:
-                self._send_to(drive)
+                self._send_to(drive, now)
             else:
                 self._send(drive, now)
         except OSError as e:
             self.disable(str(e))
 
-    def _send_to(self, drive):
-        """Sends the camera to a position. It ends such a move itself, and a
-        stop or a repeat would only cut it short, so nothing else is sent."""
-        if drive.to is None:
+    def _send_to(self, drive, now):
+        """Sends pan and tilt to a position and the zoom off at a speed. The
+        camera ends the first itself, and a stop or a repeat would only cut it
+        short; the zoom is told again, as a lost stop would leave it running."""
+        zooms = self.settings.max_zoom >= 0 or self.zoom not in (None, (0, 0))
+        zoom_due = zooms and (drive.zoom != self.zoom or now - self.zoom_at >= self.ZOOM_REFRESH)
+        if drive.to is None and not zoom_due:
             return
         with lock, ptz.sent_by('auto'):
             if not self.enabled:
@@ -842,11 +844,20 @@ class Follower:
             if not ensure_connected()[0]:
                 raise OSError("camera not connected")
             before = ptz.sent
-            ptz.move_absolute(*drive.to, drive.pan_speed, drive.tilt_speed)
-            if drive.zoom_to is not None and self.settings.max_zoom >= 0:
-                ptz.zoom_to(drive.zoom_to)
+            if drive.to is not None:
+                ptz.move_absolute(*drive.to, drive.pan_speed, drive.tilt_speed)
+            if zoom_due:
+                self.zoom, self.zoom_at = drive.zoom, now
+                self._run_zoom(*drive.zoom)
+                if self.settings.max_zoom < 0:
+                    self._run_zoom(*drive.zoom)   # not told again later, and one may be lost
             if ptz.sent == before:
                 raise OSError("nothing could be sent to the camera")
+
+    @staticmethod
+    def _run_zoom(direction, fast):
+        """The camera's zoom speeds count from 0."""
+        ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[direction], max(0, fast - 1))
 
     def _send(self, drive, now):
         """Nudges the camera, or holds it still between nudges."""
@@ -881,7 +892,7 @@ class Follower:
         """Has every axis of the nudge do what it should after spent seconds."""
         going = {axis: direction if seconds > spent else 0 for axis, (direction, _, seconds) in nudge.items()}
         if 'zoom' in nudge:
-            ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[going['zoom']], nudge['zoom'][1] - 1)
+            self._run_zoom(going['zoom'], nudge['zoom'][1])
         if 'pan' in nudge or 'tilt' in nudge:
             speeds = [nudge[axis][1] if axis in nudge else 1 for axis in ('pan', 'tilt')]
             ptz.move_raw(going.get('pan', 0), going.get('tilt', 0), *speeds)

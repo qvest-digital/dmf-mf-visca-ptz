@@ -468,8 +468,7 @@ class Studio:
 
     DELAY = 0.3
     PAN_SPEED = 50.0      # counts per second at speed 1, as measured
-    ZOOM_SPEED = 3500.0   # zoom counts per second to a position
-    NUDGE_ZOOM = 600.0    # zoom counts per second and unit of speed
+    ZOOM_SPEED = 200.0    # zoom counts per second and unit of speed
 
     def __init__(self, pan=0.0, tilt=0.0, height=0.02, zoom=9000.0, counts=1.0, shot='waist_shot', top=follow.ZOOM_MAX, **settings):
         self.face = [pan, tilt]
@@ -477,10 +476,11 @@ class Studio:
         self.camera = {'pan': 0.0, 'tilt': 0.0, 'zoom': float(zoom)}
         self.target = dict(self.camera)
         self.speeds = {'pan': 1, 'tilt': 1}
+        self.zooming = (0, 0)      # (direction, speed) while going by position
         self.pulse = {}            # axis: (direction, speed, end)
         self.walk = (0.0, 0.0)     # counts per second
         s = Settings()
-        s.update(dict({'delay': 0.0, 'max_pan': 6, 'max_tilt': 6, 'shot': shot}, **settings))
+        s.update(dict({'delay': 0.0, 'max_pan': 6, 'max_tilt': 6, 'max_zoom': 5, 'shot': shot}, **settings))
         self.tracker = Tracker(s)
         self.now, self.past, self.sent, self.lost = 100.0, [], [], 0
         self.state = None
@@ -520,11 +520,8 @@ class Studio:
                 self.camera[axis] += max(-most, min(most, self.target[axis] - self.camera[axis]))
             else:
                 self.camera[axis] += self._nudged(axis) * self.PAN_SPEED
-        if by_position:
-            most = self.ZOOM_SPEED * 0.1
-            self.camera['zoom'] += max(-most, min(most, self.target['zoom'] - self.camera['zoom']))
-        else:
-            self.camera['zoom'] += self._nudged('zoom') * self.NUDGE_ZOOM
+        direction, fast = self.zooming
+        self.camera['zoom'] += (direction * fast * 0.1 if by_position else self._nudged('zoom')) * self.ZOOM_SPEED
         self.camera['zoom'] = max(0.0, min(float(self.top), self.camera['zoom']))
 
     def _take(self, drive, by_position):
@@ -533,8 +530,7 @@ class Studio:
                 self.target['pan'], self.target['tilt'] = drive.to
                 self.speeds = {'pan': drive.pan_speed, 'tilt': drive.tilt_speed}
                 self.sent.append((self.now, drive))
-            if drive.zoom_to is not None:
-                self.target['zoom'] = drive.zoom_to
+            self.zooming = drive.zoom
             return
         if drive.nudge:
             self.pulse = {axis: (direction * (-1 if axis == 'tilt' else 1), fast, self.now + seconds)
@@ -566,7 +562,6 @@ class ByPosition(unittest.TestCase):
             studio = Studio(pan=60, tilt=-40, height=0.05, zoom=12000, shot=shot).run(20)
             self.framed(studio)
             self.assertEqual(len(studio.sent), 1, shot)
-            self.assertIsNotNone(studio.sent[0][1].zoom_to)
             self.assertEqual(studio.lost, 0, shot)
 
     def test_a_fast_tilt_does_not_take_the_face_out_of_the_picture_before_the_zoom_is_out(self):
@@ -623,18 +618,49 @@ class ByPosition(unittest.TestCase):
         self.assertEqual(studio.state, 'in_position')
         self.assertLess(studio.off()[0], 0.06)
 
-    def test_one_lost_zoom_command_is_not_taken_for_the_end(self):
+    def test_one_zoom_that_does_not_begin_is_not_taken_for_the_end(self):
         studio = Studio(height=0.02, zoom=9000)
-        take, dropped = studio._take, []
+        studio.ZOOM_SPEED = 0.0
+        studio.run(1.5)
+        studio.ZOOM_SPEED = Studio.ZOOM_SPEED
+        self.framed(studio.run(40))
 
-        def lossy(drive, by_position):
-            if drive.zoom_to is not None and not dropped:
-                dropped.append(drive)
-                drive.zoom_to = None
-            take(drive, by_position)
-        studio._take = lossy
-        self.framed(studio.run(30))
-        self.assertEqual(len(dropped), 1)
+    def test_the_zoom_runs_at_one_speed_and_only_slows_down_at_the_end(self):
+        studio, speeds = Studio(pan=100, height=0.05, zoom=11000, shot='knee_shot', max_pan=2), []
+        while studio.now < 130:
+            speeds.append(studio.run(0.1).zooming)
+        self.assertEqual({direction for direction, _ in speeds}, {0, -1})
+        run = [fast for direction, fast in speeds if direction]
+        self.assertEqual(run, sorted(run, reverse=True))
+        self.assertLess(run[-1], run[0])
+        self.assertEqual(speeds[-1], (0, 0))
+        self.framed(studio)
+
+    def test_pan_and_zoom_end_at_about_the_same_time(self):
+        for pan, zoom_top, pan_top in ((60, 0, 20), (450, 7, 1)):
+            studio = Studio(pan=pan, height=0.05, zoom=9000, shot='knee_shot', max_zoom=zoom_top, max_pan=pan_top)
+            studio.ZOOM_SPEED = follow.ZOOM_RATE
+            ends = {}
+            while studio.now < 160:
+                before = dict(studio.camera)
+                studio.run(0.1)
+                ends.update({axis: studio.now for axis in ('pan', 'tilt', 'zoom') if studio.camera[axis] != before[axis]})
+            with self.subTest(pan=pan):
+                self.assertAlmostEqual(max(ends['pan'], ends['tilt']), ends['zoom'], delta=0.25 * (max(ends.values()) - 100))
+
+    def test_a_zoom_goes_on_to_its_end_and_stops_when_the_face_is_lost(self):
+        studio = Studio(pan=0, height=0.05, zoom=11000, shot='knee_shot').run(1)
+        self.assertEqual(studio.zooming[0], -1)
+        goal = studio.tracker.by_position.target['zoom']
+        self.assertGreater(studio.camera['zoom'] - goal, 500)
+        studio.run(30, blink=lambda k: True)
+        self.assertEqual(studio.zooming, (0, 0))
+        self.assertAlmostEqual(studio.camera['zoom'], goal, delta=50)
+
+    def test_the_zoom_never_runs_faster_than_allowed(self):
+        for height in range(20, 120):
+            studio = Studio(height=height / 1000, zoom=9000, max_zoom=1).run(1)
+            self.assertLessEqual(studio.tracker.by_position.zoom_speed, 2, height)
 
     def test_zoom_off_leaves_the_zoom_alone(self):
         studio = Studio(pan=200, height=0.02, zoom=5000, max_zoom=-1).run(20)
@@ -706,6 +732,14 @@ class ByTime(unittest.TestCase):
         studio.tracker.by_time._learn({'zoom': 0.0}, math.log(2))
         self.assertAlmostEqual(rates['pan'], 2 * before['pan'])
 
+    def test_a_far_face_is_reached_in_a_few_long_nudges(self):
+        for zoom, most in ((0, 6), (9768, 5)):
+            studio = Studio(pan=0.7 * follow.COUNTS_PER_SIDE / math.exp(follow.ln_magnification(zoom)),
+                            height=0.25 / math.exp(follow.ln_magnification(zoom)), zoom=zoom).run(40, False)
+            with self.subTest(zoom=zoom):
+                self.framed(studio)
+                self.assertLessEqual(len(studio.sent), most)
+
     def test_pan_and_tilt_never_run_together_with_a_zoom(self):
         studio = Studio(pan=250, height=0.02, zoom=8000).run(60, False)
         self.framed(studio)
@@ -739,15 +773,14 @@ class ByTime(unittest.TestCase):
 
     def test_a_zoom_that_was_at_its_widest_does_not_leap_in(self):
         # Too close at the widest zoom for a while, then a step back.
-        studio = Studio(height=0.4, zoom=0, max_zoom=7).run(25, False)
-        studio.height = 0.12
-        studio.run(60, False)
-        self.framed(studio)
-        self.assertEqual(studio.lost, 0)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        for seconds in (5, 10, 15, 20, 25, 30, 40):
+            for top in (1, 7):
+                studio = Studio(height=0.4, zoom=0, max_zoom=top).run(seconds, False)
+                studio.height = 0.12
+                studio.run(90, False)
+                with self.subTest(seconds=seconds, top=top):
+                    self.framed(studio)
+                    self.assertEqual(studio.lost, 0)
 
 
 class LostFace(unittest.TestCase):
