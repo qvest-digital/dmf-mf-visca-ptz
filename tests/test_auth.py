@@ -8,6 +8,8 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera
 app.store.path = None  # the tests keep no settings file
 import auth as signin
 
@@ -307,6 +309,27 @@ class SignIn(unittest.TestCase):
         self.assertEqual((r.status_code, urlsplit(r.location).path), (302, '/auth/login'))
         self.assertEqual(self.sign_in().status_code, 302)
         self.assertEqual(self.client.get('/api/status').status_code, 200)
+
+    def test_a_refused_callback_says_why_in_the_log(self):
+        import contextlib
+        import io
+
+        def refused(call):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                call()
+            return out.getvalue()
+
+        stray = {'state': 'x', 'code': 'code'}
+        self.assertIn("no session cookie", refused(lambda: self.client.get('/auth/callback', query_string=stray)))
+        old = self.start()
+        self.start()
+        self.assertIn("not the one of the last sign-in",
+                      refused(lambda: self.client.get('/auth/callback', query_string={'state': old, 'code': 'code'})))
+        state = self.start()
+        self.clock[0] += signin.LOGIN_TTL + 1
+        self.assertIn("began more than", refused(lambda: self.client.get(
+            '/auth/callback', query_string={'state': state, 'code': 'code'})))
 
     def test_a_replayed_callback_starts_over_and_keeps_the_session(self):
         state = self.start()

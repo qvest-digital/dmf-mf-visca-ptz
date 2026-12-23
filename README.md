@@ -110,6 +110,8 @@ without letting it be changed.
   `VISCA_PROTOCOL`    `sony-udp`             `sony-udp` or `tcp`
   `VISCA_PORT`        `52381` / `5678`       Camera port, per protocol
   `VISCA_LOCAL_PORT`  `52381`                Local UDP port; Sony cameras reply to 52381
+  `VISCA_FEEDBACK`    `1`                    `0` stops asking the camera for its position
+  `VISCA_REPLY_PORT`  `65000`                Port the camera answers from; a keep-open datagram goes there
   `LISTEN_HOST`       `0.0.0.0`              Web server bind address
   `LISTEN_PORT`       `5000`                 Web server port
   `CORS_ALLOWED_ORIGINS` same origin         Comma-separated origins allowed to open the socket
@@ -153,24 +155,38 @@ and Stop (or gamepad A) ends it.
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
-  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; pan and tilt are timed pulses, whose speed eases down towards the target and stays low enough for a pulse of at least 0.15 s
-  Wait before moving     1 s          An error has to last this long before the camera starts; not while another axis is already moving
+  Max pan / tilt / zoom  5 / 4 / 2    Highest VISCA speed used. Zoom -1 is off. By position, the speeds are chosen so that pan, tilt and zoom end together
+  Wait before moving     1 s          An error has to last this long before the camera starts
   Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone
   Minimum confidence     0.6          Faces below it are ignored
 
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
 
-Pan and tilt move in timed pulses: the app sends the move, waits as long as
-the camera needs for the distance, sends the stop, and judges the picture again
-only once it has settled (at least 0.4 s, until it stands still, 1.5 s at most),
-as the picture shows a move and its stop late by a time that depends on the
-stream and the camera. How far the
-picture goes per speed unit and second is measured from each pulse, so the next
-one is sized to the camera and the zoom as they are. The first pulse assumes a
-fast camera and so falls short. Zoom keeps its continuous move with an early stop.
+The camera is moved in one of two ways. A line below the start button says so
+when a connected camera reports no position, before following starts too.
 
-The camera holds still when no face is seen or the stream is down. The API is
+**By position**, with a Sony camera over UDP that answers position inquiries
+(see the camera protocol notes below). The zoom position gives the
+magnification of the lens, and with it how many counts the picture spans, so
+one look at the picture gives the pan, tilt and zoom that put the face on its
+mark. All three end at about the same time. A zoom
+in goes only as far as the face box has room for, and the rest follows. The
+target follows the picture during the move, so a face that walks on or a lens
+that differs a little needs no correction afterwards. A shot the zoom is not
+wide or close enough for is marked with a red warning sign in the picture and
+named in the status line. The lens is that of a Sony 30x camera (SRG-300H);
+one with another lens is better followed by time. A camera that stops
+answering is not moved, and the state reads "Camera position unknown".
+
+**By time**, with any other camera. It is nudged: pan and tilt, or the zoom, run
+for a moment, stop, and the picture is judged a second later. How long a nudge
+runs follows from how far the last ones moved the picture; the first ones are
+short.
+
+Nothing new starts when no face is seen or the stream is down; a move under way
+ends at its place, or as a nudge after 4 seconds at the most. A zoom by position
+stops with the stream. The API is
 `GET` and `POST /api/follow`.
 
 ### HTTP API
@@ -178,15 +194,19 @@ The camera holds still when no face is seen or the stream is down. The API is
   Endpoint              Method   Body                              Result
   --------------------- -------- --------------------------------- -------------------------------
   `/api/status`         GET                                        target, configured, connected
-  `/api/log`            GET                                        the last 10000 commands sent to the camera, with time, origin (`auto` or `manual`) and sequence number; a caller inside the pod needs no sign-in
+  `/api/log`            GET                                        the last 25000 commands sent to the camera, with time, origin (`auto` or `manual`) and sequence number; a caller inside the pod needs no sign-in
   `/api/connect`        POST                                       connects to the configured camera
   `/api/command`        POST     `{"cmd": "move_left", ...}`       same commands as the UI socket
   `/healthz`            GET                                        `ok`
   `/auth/login`, `/auth/callback`, `/auth/logout`  GET              sign-in, with `OIDC_ISSUER` only
 
-A Sony camera answers from port 65000 to port 52381. Behind NAT those
-replies are lost; commands still execute. Over UDP, `connected` means a
-socket towards the camera is open, not that the camera answered.
+A Sony camera answers from port 65000 (`VISCA_REPLY_PORT`) to port 52381 of the sender's address.
+The controller listens there, asks the camera for pan, tilt and zoom, and
+keeps the way back open with a datagram to port 65000. Where NAT keeps the
+answers from the pod, the pod log says "the camera does not answer" and
+commands still execute. Over UDP, `connected` means a socket towards the
+camera is open, not that the camera answered. `VISCA_FEEDBACK=0` stops the
+asking.
 `POST /api/connect` and the Reconnect button reopen it and reset the
 camera's sequence numbering. One controller per camera: two would
 interleave their sequence numbers.

@@ -17,6 +17,11 @@ def seen(tracker, faces, now):
     tracker.observe(Detection(faces, 20, now))
 
 
+def ways(drive):
+    """The directions a drive nudges the camera in."""
+    return {axis: direction for axis, (direction, _, _) in drive.nudge.items()}
+
+
 def settled(shot='waist_shot'):
     """A face of the wanted size, on the eye line, at the shot's horizontal position."""
     _, h, eye_line, x = follow.SHOTS[shot]
@@ -24,15 +29,15 @@ def settled(shot='waist_shot'):
 
 
 class SettingsTest(unittest.TestCase):
-    def test_defaults_are_the_slowest_the_camera_goes(self):
+    def test_defaults_are_calm_but_stay_with_a_walking_person(self):
         s = Settings()
-        self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (1, 1, 1))
+        self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (5, 4, 2))
 
     def test_a_value_out_of_bounds_changes_nothing(self):
         s = Settings()
         with self.assertRaises(ValueError):
-            s.update({'max_pan': 5, 'max_tilt': 99})
-        self.assertEqual(s.max_pan, 1)
+            s.update({'max_pan': 7, 'max_tilt': 99})
+        self.assertEqual(s.max_pan, 5)
 
     def test_a_shot_of_the_former_table_is_refused_so_a_saved_one_cannot_change_its_framing_silently(self):
         for former in ('extreme_close_up', 'close_up', 'medium_close_up', 'medium', 'medium_long',
@@ -156,37 +161,19 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.off_by(0.04, 0, 1.0), 'in_position')
         self.assertEqual(self.off_by(0, 0.04, 1.0), 'in_position')
 
-    def test_the_speed_eases_alike_across_and_up_and_down_in_any_frame_shape(self):
-        _, h, eye_line, x = follow.SHOTS['waist_shot']
-
-        def speeds(dx, dy, aspect):
-            t = Tracker(self.s)
-            self.s.update({'max_pan': 20, 'max_tilt': 20})
-            for k in range(20):
-                now = k * 0.1
-                t.observe(Detection([face(1, x + dx, eye_line + 0.12 * h + dy, h, eye=eye_line + dy)], 20, now, aspect))
-                drive, _, _ = t.step(now)
-                if not drive.idle():
-                    break
-            return drive.pan_speed, drive.tilt_speed
-
-        # The same distance in pixels, 0.4 shorter sides, either way, in a wide and a tall frame.
-        self.assertGreater(speeds(0.4 * 9 / 16, 0, 16 / 9)[0], 1)
-        self.assertEqual(speeds(0.4 * 9 / 16, 0, 16 / 9)[0], speeds(0, 0.4, 16 / 9)[1])
-        self.assertEqual(speeds(0.4, 0, 9 / 16)[0], speeds(0, 0.4 * 9 / 16, 9 / 16)[1])
-
     def zoom_state(self, size_error, dead_zone):
         """The state of a tracker that sees a face size_error too big, in a settled picture."""
         self.s.update({'dead_zone': dead_zone, 'max_zoom': 4})
         _, h, eye_line, x = follow.SHOTS['waist_shot']
         t = Tracker(self.s)
-        state, drive = None, None
+        state, first = None, {}
         for k in range(20):
             now = k * 0.1
             hh = h * (1 + size_error)
             t.observe(Detection([face(1, x, eye_line + 0.12 * hh, hh, eye=eye_line)], 20, now))
             drive, state, _ = t.step(now)
-        return state, drive.zoom
+            first = first or ways(drive)
+        return state, first.get('zoom', 0)
 
     def test_the_dead_zone_is_also_the_size_error_the_zoom_leaves_alone(self):
         self.assertEqual(self.zoom_state(0.03, 5), ('in_position', 0))
@@ -210,7 +197,7 @@ class TrackerTest(unittest.TestCase):
             drive, state, _ = t.step(now)
             if not drive.idle():
                 break
-        self.assertEqual((state, drive.pan, drive.tilt), ('moving', 0, 1))
+        self.assertEqual((state, ways(drive)), ('moving', {'tilt': 1}))
 
     def test_a_frame_shape_that_overflows_is_refused(self):
         for width, height in ((1e-200, 1e200), (1e200, 1e-200)):
@@ -234,17 +221,6 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(state, 'waiting')
         self.assertGreater(wait, 0.3)
 
-    def test_a_moving_axis_spares_the_others_the_wait(self):
-        # Small and off to the side: zoom and pan both need to move.
-        face_ = [face(1, 0.8, 0.5, 0.05, eye=0.38)]
-        self.s.update({'delay': 3.0})
-        # Only the zoom error starts first when the pan is within tolerance.
-        seen(self.t, [face(1, 0.5, 0.4, 0.05, eye=0.38)], 0)
-        self.t.zoom.moving = True
-        seen(self.t, face_, 0.1)
-        drive, state, _ = self.t.step(0.1)
-        self.assertEqual((state, drive.pan, drive.zoom), ('moving', 1, 1))
-
     def test_nothing_moving_means_every_axis_waits(self):
         self.s.update({'delay': 3.0})
         seen(self.t, [face(1, 0.8, 0.5, 0.05, eye=0.38)], 0)
@@ -260,18 +236,17 @@ class TrackerTest(unittest.TestCase):
     def test_pan_follows_the_face_after_the_delay_and_never_beyond_the_maximum(self):
         drive, state, _ = self.first_move([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
         self.assertEqual(state, 'moving')
-        self.assertEqual(drive.pan, 1)
-        self.assertLessEqual(drive.pan_speed, 10)
+        self.assertEqual(ways(drive)['pan'], 1)
+        self.assertLessEqual(drive.nudge['pan'][1], 10)
         self.t = Tracker(self.s)
         drive, _, _ = self.first_move([face(1, 0.05, 0.5, 0.18)], 10, 1.5)
-        self.assertEqual(drive.pan, -1)
+        self.assertEqual(ways(drive)['pan'], -1)
 
     def test_speed_eases_down_close_to_the_target(self):
-        far = self.first_move([face(1, 0.95, 0.5, 0.18)], 0, 1.5)[0]
-        self.t = Tracker(self.s)
-        near = self.first_move([face(1, 0.5 + 0.08, 0.5, 0.18)], 0, 3)[0]
-        self.assertLess(near.pan_speed, far.pan_speed)
-        self.assertGreaterEqual(near.pan_speed, 1)
+        side = follow.COUNTS_PER_SIDE
+        far, near = (Studio(pan=share * side, height=0.25, zoom=0, max_pan=10).run(1).sent[0][1] for share in (0.6, 0.1))
+        self.assertEqual(far.pan_speed, 10)
+        self.assertLess(near.pan_speed, 10)
 
     def test_a_shot_places_the_face_at_its_horizontal_position(self):
         shots = dict(follow.SHOTS, left_third=('Left third', 0.25, 0.25, 0.30))
@@ -280,11 +255,11 @@ class TrackerTest(unittest.TestCase):
             self.assertEqual(self.t.goal()['x'], 0.30)
             # A face in the middle is right of the wanted place: the camera pans right.
             drive, state, _ = self.first_move([settled('waist_shot')], 0, 1.5)
-            self.assertEqual((state, drive.pan), ('moving', 1))
+            self.assertEqual((state, ways(drive)), ('moving', {'pan': 1}))
             # A face at the wanted place stays put.
             self.t = Tracker(self.s)
             drive, state, _ = self.run_for([settled('left_third')], 0, 3)
-            self.assertEqual((state, drive.pan), ('in_position', 0))
+            self.assertEqual((state, ways(drive)), ('in_position', {}))
 
     def test_every_shot_names_a_horizontal_position_inside_the_picture(self):
         for key, (label, h, eye_line, x) in follow.SHOTS.items():
@@ -294,36 +269,33 @@ class TrackerTest(unittest.TestCase):
     def test_a_face_below_the_eye_line_tilts_down(self):
         _, h, line, _ = follow.SHOTS['waist_shot']
         drive, _, _ = self.first_move([face(1, 0.5, 0.8, h, eye=line + 0.3)], 0, 1.5)
-        self.assertEqual(drive.tilt, 1)
+        self.assertEqual(ways(drive), {'tilt': 1})
+
+    def zoomed(self, faces, start):
+        return ways(self.first_move(faces, start, 1.5)[0])
 
     def test_zoom_speed_zero_still_zooms_and_off_does_not(self):
-        small = [face(1, 0.5, 0.4, 0.05, eye=0.38)]
+        small = [face(1, 0.5, 0.28, 0.18, eye=0.25)]
         self.s.update({'max_zoom': 0})
-        drive = self.run_for(small, 0, 1.5)[0]
-        self.assertEqual((drive.zoom, drive.zoom_speed), (1, 0))
+        drive = self.first_move(small, 0, 1.5)[0]
+        self.assertEqual((ways(drive), drive.nudge['zoom'][1]), ({'zoom': 1}, 1))
         self.s.update({'max_zoom': -1})
-        self.assertEqual(self.run_for(small, 10, 1.5)[0].zoom, 0)
+        self.t = Tracker(self.s)
+        self.assertEqual(self.zoomed(small, 10), {})
         self.assertRaises(ValueError, self.s.update, {'max_zoom': -2})
 
-    def test_a_small_face_zooms_in_and_a_big_one_out(self):
-        self.assertEqual(self.run_for([face(1, 0.5, 0.4, 0.05, eye=0.38)], 0, 1.5)[0].zoom, 1)
-        self.assertEqual(Tracker(self.s) and self.run_for([face(1, 0.5, 0.4, 0.5, eye=0.38)], 10, 1.5)[0].zoom, -1)
+    def test_a_big_face_is_zoomed_out_before_it_is_placed_and_a_small_one_placed_first(self):
+        self.assertEqual(self.zoomed([face(1, 0.7, 0.4, 0.5, eye=0.25)], 0), {'zoom': -1})
+        self.t = Tracker(self.s)
+        self.assertEqual(self.zoomed([face(1, 0.7, 0.28, 0.18, eye=0.25)], 10), {'pan': 1})
 
     def test_the_shot_size_decides_how_big_the_face_should_be(self):
-        f = [settled('waist_shot')]
-        self.s.update({'shot': 'waist_shot'})
-        self.assertEqual(self.run_for(f, 0, 1.5)[0].zoom, 0)
+        self.assertEqual(self.zoomed([settled('waist_shot')], 0), {})
+        # The same face, put on the other shot's eye line, is too small for it.
         self.s.update({'shot': 'head_and_shoulders'})
-        self.assertEqual(self.run_for(f, 10, 1.5)[0].zoom, 1)
-
-    @unittest.mock.patch.object(follow, 'STOP_BELOW', 0.5)
-    def test_movement_continues_until_inside_half_the_dead_zone(self):
-        self.run_for([face(1, 0.9, 0.5, 0.18)], 0, 1.5)
-        # 3 % off is inside the 5 % dead zone, but not inside half of it.
-        drive, state, _ = self.run_for([face(1, 0.53 + 0.0, 0.5, 0.18, eye=0.38)], 5, 0.3)
-        self.assertEqual(state, 'moving')
-        drive, state, _ = self.run_for([face(1, 0.51, 0.5, 0.18, eye=0.38)], 6, 2)
-        self.assertEqual(drive.pan, 0)
+        _, h, eye_line, x = follow.SHOTS['head_and_shoulders']
+        self.t = Tracker(self.s)
+        self.assertEqual(self.zoomed([face(1, x, eye_line + 0.03, 0.25, eye=eye_line)], 10), {'zoom': 1})
 
     def test_no_face_or_a_stale_detection_stops_the_camera(self):
         self.run_for([face(1, 0.95, 0.5, 0.18)], 0, 1.5)
@@ -352,12 +324,11 @@ class TrackerTest(unittest.TestCase):
     def test_all_mode_centres_the_group_and_zooms_out_to_fit_it(self):
         self.s.update({'mode': 'all', 'shot': 'head_and_shoulders'})
         faces = [face(1, 0.02, 0.5, 0.3, eye=0.38), face(2, 0.98, 0.5, 0.3, eye=0.38)]
-        drive, _, _ = self.run_for(faces, 0, 1.5)
         # Two close-ups cannot fit side by side, so it zooms out although a
         # single face of this size asks to zoom in.
-        self.assertEqual(drive.zoom, -1)
-        self.assertEqual(drive.pan, 0)
-        self.assertEqual(self.run_for([face(1, 0.5, 0.5, 0.3, eye=0.38)], 10, 1.5)[0].zoom, 1)
+        self.assertEqual(self.zoomed(faces, 0), {'zoom': -1})
+        self.t = Tracker(self.s)
+        self.assertEqual(self.zoomed([face(1, 0.5, 0.43, 0.3, eye=0.4)], 10), {'zoom': 1})
 
     def test_all_mode_keeps_faces_in_the_picture_when_the_eye_line_is_not_centred(self):
         # The average eye line is put on the shot's eye line, so a group that
@@ -470,271 +441,468 @@ class StreamReading(unittest.TestCase):
         self.assertEqual(states[errors[0] + 1], ('connected', ''))
 
 
-if __name__ == '__main__':
-    unittest.main()
+class Lens(unittest.TestCase):
+    def test_the_table_is_met_and_digital_zoom_goes_on_from_it(self):
+        for zoom, times in ((0, 1), (0x2628, 4), (0x3A0A, 15), (0x4000, 30)):
+            self.assertAlmostEqual(math.exp(follow.ln_magnification(zoom)), times, places=6)
+        # Twelve times more at the end of digital zoom, within the table's rounding.
+        self.assertAlmostEqual(math.exp(follow.ln_magnification(follow.ZOOM_MAX)) / 30, 12, delta=0.3)
+
+    def test_the_position_of_a_magnification_is_the_way_back(self):
+        for zoom in range(0, follow.ZOOM_MAX, 777):
+            self.assertAlmostEqual(follow.zoom_position(follow.ln_magnification(zoom)), zoom, delta=1)
+        self.assertEqual(follow.zoom_position(-1), 0)
+        self.assertEqual(follow.zoom_position(99), follow.ZOOM_MAX)
+
+    def test_the_room_for_a_zoom_is_what_the_box_edges_leave(self):
+        free = 0.5 - follow.EDGE_MARGIN
+        self.assertAlmostEqual(follow.room_for((0.4, 0.4, 0.6, 0.6)), free / 0.1)
+        self.assertAlmostEqual(follow.room_for((0.1, 0.4, 0.6, 0.6)), free / 0.4)
 
 
-class EarlyStop(unittest.TestCase):
-    def stop_error(self, lag, rate=0.2):
-        """The error at which a move that closes in at rate per second ends."""
-        axis = follow.Axis()
-        error, now = 0.2, 0.0
-        axis.update(error, 0.06, 0.0, now, lag)
-        while axis.update(error, 0.06, 0.0, now, lag):
-            now += 0.1
-            error -= rate * 0.1
-        return error
+class Studio:
+    """A camera and a face in the world. The face sits at a pan and tilt
+    count, height is what it fills of the picture at magnification 1, and the
+    picture shows both DELAY seconds late. The camera's own counts per side may
+    differ from the ones follow.py assumes, by the factor counts."""
 
-    def test_a_closing_camera_is_stopped_before_the_dead_zone_is_reached(self):
-        # The error shows a move late, so the camera has gone on by the time
-        # a stop at half the dead zone has been seen.
-        self.assertAlmostEqual(self.stop_error(0), 0.03, delta=0.021)
-        self.assertGreater(self.stop_error(0.6), self.stop_error(0))
+    DELAY = 0.3
+    PAN_SPEED = 1.0       # how much faster it is than follow.py assumes
+    ZOOM_SPEED = 1.0
+    LENS_OFF = 0.0        # ln the lens is off by at the most between its ends
 
-    def test_the_stop_comes_earlier_the_faster_the_camera_closes_in(self):
-        self.assertGreater(self.stop_error(0.6, 0.3), self.stop_error(0.6, 0.1))
-
-    def test_a_move_that_just_left_the_dead_zone_still_runs_a_step(self):
-        axis = follow.Axis()
-        axis.update(0.07, 0.06, 0.0, 0.0, 5.0)
-        self.assertTrue(axis.update(0.07, 0.06, 0.0, 0.1, 5.0))
-
-    def test_a_move_never_ends_at_an_error_that_starts_one(self):
-        # With a far too long lag the stop is as early as it gets; the error
-        # it ends at must still be one the axis would leave alone.
-        axis = follow.Axis()
-        error, now = 0.5, 0.0
-        axis.update(error, 0.15, 0.0, now, 30.0)
-        while axis.update(error, 0.15, 0.0, now, 30.0):
-            now += 0.1
-            error -= 0.05
-        self.assertLessEqual(error, 0.15)
-
-    def test_zoom_keeps_going_while_pan_pulses_come_and_go(self):
+    def __init__(self, pan=0.0, tilt=0.0, height=0.02, zoom=9000.0, counts=1.0, shot='waist_shot', top=follow.ZOOM_MAX, **settings):
+        self.face = [pan, tilt]
+        self.height, self.counts, self.top = height, counts, top
+        self.camera = {'pan': 0.0, 'tilt': 0.0, 'zoom': float(zoom)}
+        self.target = dict(self.camera)
+        self.speeds = {'pan': 1, 'tilt': 1}
+        self.zooming = (0, 0)      # (direction, speed) while going by position
+        self.pulse = {}            # axis: (direction, speed, end)
+        self.walk = (0.0, 0.0)     # counts per second
         s = Settings()
-        s.update({'delay': 0.0, 'max_pan': 10, 'max_zoom': 4})
-        t = Tracker(s)
-        pulses = 0
-        for k in range(40):
-            now = k * 0.1
-            # The face closes in on both targets, never crossing either.
-            x, h = 0.8 - 0.005 * k, 0.05 + 0.002 * k
-            t.observe(Detection([face(1, x, 0.4, h, eye=0.38)], 16, now))
-            drive, state, _ = t.step(now)
-            pulses += bool(drive.pan_for)
-            if k > 2:
-                self.assertEqual((drive.zoom, state), (1, 'moving'), f"tick {k}")
-        self.assertGreaterEqual(pulses, 1)
+        s.update(dict({'delay': 0.0, 'max_pan': 6, 'max_tilt': 6, 'max_zoom': 5, 'shot': shot}, **settings))
+        self.tracker = Tracker(s)
+        self.now, self.past, self.sent, self.lost = 100.0, [], [], 0
+        self.state = None
 
-    def test_the_detector_latency_is_part_of_the_lag_of_the_zoom(self):
-        s = Settings()
-        s.update({'delay': 0.0, 'max_zoom': 4})
-        _, want_h, eye_line, x = follow.SHOTS[s.shot]
-        slow, quick = Tracker(s), Tracker(s)
-        stops = []
-        for t, latency in ((slow, 800), (quick, 0)):
-            error, now = 0.4, 0.0
-            while True:
-                h = want_h * math.exp(-error)
-                t.observe(Detection([face(1, x, eye_line + 0.12 * h, h, eye=eye_line)], latency, now))
-                if not t.step(now)[0].zoom and now > 0.2:
-                    break
-                error, now = error - 0.002, now + 0.1
-            stops.append(error)
-        self.assertGreater(stops[0], stops[1])
+    def side(self, zoom):
+        return follow.COUNTS_PER_SIDE * self.counts / math.exp(self.ln(zoom))
+
+    def ln(self, zoom):
+        return follow.ln_magnification(zoom) + self.LENS_OFF * math.sin(math.pi * min(zoom / 0x4000, 1.0))
+
+    def rate(self, axis, fast):
+        """Counts per second at a speed."""
+        if axis == 'zoom':
+            return follow.ZOOM_RATE * max(1, fast - 1) * self.ZOOM_SPEED
+        return (follow.PAN_RATE + follow.PAN_RATE_STEP * fast) * self.PAN_SPEED
+
+    def picture(self):
+        """Middle, eye line and height of the face, in fractions of a 16:9 picture."""
+        camera, (pan, tilt) = next((p for p in reversed(self.past) if p[0] <= self.now - self.DELAY), self.past[0])[1:]
+        side = self.side(camera['zoom'])
+        return (0.5 + (pan - camera['pan']) / side * 9 / 16, 0.5 - (tilt - camera['tilt']) / side,
+                self.height * math.exp(self.ln(camera['zoom'])))
+
+    def run(self, seconds, by_position=True, blink=None):
+        end = self.now + seconds
+        while self.now < end - 1e-9:
+            self.now += 0.1
+            for i in range(2):
+                self.face[i] += self.walk[i] * 0.1
+            self._move(by_position)
+            self.past.append((self.now, dict(self.camera), tuple(self.face)))
+            x, y, h = self.picture()
+            inside = 0 < x < 1 and 0 < y < 1
+            self.lost += not inside
+            faces = [face(1, x, y + 0.12 * h, h, eye=y)] if inside and not (blink and blink(len(self.past))) else []
+            self.tracker.observe(Detection(faces, 0, self.now, 16 / 9))
+            position = dict({k: round(v) for k, v in self.camera.items()}, at=self.now) if by_position else None
+            drive, self.state, _ = self.tracker.step(self.now, position, by_position)
+            self._take(drive, by_position)
+        return self
+
+    def _move(self, by_position):
+        for axis in ('pan', 'tilt'):
+            if by_position:
+                most = self.rate(axis, self.speeds[axis]) * 0.1
+                self.camera[axis] += max(-most, min(most, self.target[axis] - self.camera[axis]))
+            else:
+                self.camera[axis] += self._nudged(axis)
+        direction, fast = self.zooming
+        self.camera['zoom'] += direction * self.rate('zoom', fast) * 0.1 if by_position else self._nudged('zoom')
+        self.camera['zoom'] = max(0.0, min(float(self.top), self.camera['zoom']))
+
+    def _take(self, drive, by_position):
+        if by_position:
+            if drive.to is not None:
+                self.target['pan'], self.target['tilt'] = drive.to
+                self.speeds = {'pan': drive.pan_speed, 'tilt': drive.tilt_speed}
+                self.sent.append((self.now, drive))
+            self.zooming = drive.zoom
+            return
+        if drive.nudge:
+            self.pulse = {axis: (direction * (-1 if axis == 'tilt' else 1), fast, self.now + seconds)
+                          for axis, (direction, fast, seconds) in drive.nudge.items()}
+            self.sent.append((self.now, drive))
+
+    def _nudged(self, axis):
+        """Counts an axis went in the last tenth of a second."""
+        direction, fast, until = self.pulse.get(axis, (0, 0, 0.0))
+        return direction * self.rate(axis, fast) * min(0.1, max(0.0, until - (self.now - 0.1)))
+
+    def off(self):
+        """How far the face is from its mark, in shorter sides, and its size error."""
+        _, want, eye_line, goal_x = follow.SHOTS[self.tracker.s.shot]
+        x, y, h = self.picture()
+        return math.hypot((x - goal_x) * 16 / 9, y - eye_line), math.log(want / h)
 
 
-class Pulses(unittest.TestCase):
-    """Pan and tilt run in timed pulses, because the picture shows a move too
-    late to stop one at the goal."""
+class ByPosition(unittest.TestCase):
+    def framed(self, studio, tolerance=0.06):
+        distance, size = studio.off()
+        self.assertLess(distance, tolerance)
+        self.assertLess(abs(size), tolerance)
+        self.assertEqual(studio.state, 'in_position')
+
+    def test_one_move_frames_the_face_and_nothing_is_corrected_after_it(self):
+        # With a lens that is not quite the one assumed either: the target
+        # follows the picture while the camera still moves.
+        for pan, tilt, height, zoom in ((60, -40, 0.05, 9000), (0, 0, 0.03, 6000), (0, 0, 0.05, 1000)):
+            for lens_off in (-0.12, 0.0, 0.12):
+                studio = Studio(pan=pan, tilt=tilt, height=height, zoom=zoom)
+                studio.LENS_OFF, starts, still, paused = lens_off, 0, 10, 10
+                while studio.now < 120:
+                    before = dict(studio.camera)
+                    studio.run(0.1)
+                    still = still + 1 if studio.camera == before else 0
+                    starts += still == 0 and paused >= 5
+                    paused = still
+                with self.subTest(zoom=zoom, lens_off=lens_off):
+                    self.framed(studio)
+                    self.assertEqual(starts, 1)
+                    self.assertEqual(studio.lost, 0)
+
+    def test_a_zoom_in_from_the_side_is_one_move_of_pan_and_tilt(self):
+        # They go to where the face belongs at the end of the zoom, not at the
+        # end of what there is room for yet.
+        for pan in (600, -500):
+            studio = Studio(pan=pan, tilt=150, height=0.03, zoom=1500, max_pan=5, max_tilt=4).run(30)
+            self.framed(studio)
+            self.assertEqual(len(studio.sent), 1, pan)
+
+    def test_a_fast_tilt_does_not_take_the_face_out_of_the_picture_before_the_zoom_is_out(self):
+        studio = Studio(pan=60, tilt=-40, height=0.05, zoom=12000, shot='medium_long_shot', max_pan=20, max_tilt=20)
+        self.framed(studio.run(20))
+        self.assertEqual(studio.lost, 0)
+
+    def test_a_small_face_off_to_the_side_is_zoomed_in_on_without_leaving_the_picture(self):
+        studio = Studio(pan=900, tilt=300, height=0.02, zoom=0).run(60)
+        self.framed(studio)
+        self.assertEqual(studio.lost, 0)
+
+    def test_it_settles_at_every_zoom_with_a_camera_that_differs_from_the_model(self):
+        for counts in (0.75, 1.3):
+            for zoom in (0, 5000, 10000, 15000, 22000):
+                times = math.exp(follow.ln_magnification(zoom))
+                side = follow.COUNTS_PER_SIDE / times
+                studio = Studio(pan=0.4 * side, tilt=0.2 * side, height=0.2 / times, zoom=zoom, counts=counts).run(40)
+                with self.subTest(counts=counts, zoom=zoom):
+                    self.framed(studio)
+                    self.assertEqual(studio.lost, 0)
+
+    def test_a_face_that_moves_during_a_move_does_not_spoil_the_next_ones(self):
+        studio = Studio(pan=300, height=0.05, zoom=11000)
+        for k in range(12):
+            studio.walk = ((25.0, -25.0)[k % 2], 0.0)
+            studio.run(1.5)
+        studio.walk = (0.0, 0.0)
+        before = len(studio.sent)
+        studio.run(12)
+        self.framed(studio)
+        self.assertLessEqual(len(studio.sent) - before, 3)
+
+    def test_a_long_move_is_aimed_anew_when_the_face_walks_on(self):
+        studio = Studio(pan=900, height=0.25, zoom=0, max_pan=1)
+        studio.run(3)
+        studio.walk = (-150.0, 0.0)
+        studio.run(12)         # the face is now on the other side
+        studio.walk = (0.0, 0.0)
+        self.assertGreater(len(studio.sent), 1)
+        self.assertLess(studio.target['pan'], 0)
+
+    def test_pan_and_tilt_end_together_at_speeds_within_the_limits(self):
+        drive = Studio(pan=800, tilt=200, height=0.25, zoom=0, max_pan=8, max_tilt=8).run(3).sent[0][1]
+        ways = [abs(v) for v in drive.to]
+        self.assertAlmostEqual(ways[0] / drive.pan_speed, ways[1] / drive.tilt_speed, delta=0.35 * ways[0] / drive.pan_speed)
+        self.assertLessEqual(max(drive.pan_speed, drive.tilt_speed), 8)
+
+    def test_a_face_dropped_now_and_then_is_still_framed(self):
+        self.framed(Studio(pan=300, tilt=-60, height=0.05, zoom=8000).run(40, blink=lambda k: k % 7 == 0))
+
+    def test_a_camera_without_digital_zoom_is_not_asked_beyond_its_end_for_ever(self):
+        studio = Studio(height=0.004, zoom=15000, top=0x4000, pan=5).run(30)
+        self.assertEqual(studio.state, 'in_position')
+        self.assertLess(studio.off()[0], 0.06)
+
+    def test_one_zoom_that_does_not_begin_is_not_taken_for_the_end(self):
+        studio = Studio(height=0.02, zoom=9000)
+        studio.ZOOM_SPEED = 0.0
+        studio.run(1.5)
+        studio.ZOOM_SPEED = Studio.ZOOM_SPEED
+        self.framed(studio.run(40))
+
+    def test_a_move_that_ends_without_a_zoom_under_way_says_nothing_about_its_end(self):
+        # A size that varies raises the target of a zoom that is over.
+        move, here = follow.ByPosition(), {'pan': 0, 'tilt': 0, 'zoom': 5000}
+        move.start, move.target = here, dict(here, zoom=5200)
+        for _ in range(3):
+            move._check_top(here)
+        self.assertEqual(move.top, follow.ZOOM_MAX)
+        move.going = {'zoom': 1}
+        move._check_top(here)
+        move.going = {}
+        move._check_top(dict(here, zoom=5200))   # one that arrived in between
+        move.going = {'zoom': 1}
+        move._check_top(here)
+        self.assertEqual(move.top, follow.ZOOM_MAX)
+        move._check_top(here)
+        self.assertEqual(move.top, 5000)
+
+    def test_the_zoom_runs_at_one_speed_and_only_slows_down_at_the_end(self):
+        studio, speeds = Studio(pan=100, height=0.05, zoom=11000, shot='knee_shot', max_pan=2), []
+        while studio.now < 130:
+            speeds.append(studio.run(0.1).zooming)
+        self.assertEqual({direction for direction, _ in speeds}, {0, -1})
+        run = [fast for direction, fast in speeds if direction]
+        self.assertEqual(run, sorted(run, reverse=True))
+        self.assertLess(run[-1], run[0])
+        self.assertEqual(speeds[-1], (0, 0))
+        self.framed(studio)
+
+    def test_pan_and_zoom_end_at_about_the_same_time(self):
+        # A slow zoom out with a short pan, a short zoom in with a slow pan.
+        for pan, height, zoom, zoom_top, pan_top in ((60, 0.05, 9000, 0, 20), (450, 0.08, 1000, 7, 1)):
+            studio = Studio(pan=pan, height=height, zoom=zoom, shot='knee_shot', max_zoom=zoom_top, max_pan=pan_top)
+            ends = {}
+            while studio.now < 160:
+                before = dict(studio.camera)
+                studio.run(0.1)
+                ends.update({axis: studio.now for axis in ('pan', 'tilt', 'zoom') if studio.camera[axis] != before[axis]})
+            with self.subTest(pan=pan):
+                self.assertAlmostEqual(max(ends['pan'], ends['tilt']), ends['zoom'], delta=0.25 * (max(ends.values()) - 100))
+
+    def test_a_zoom_goes_on_to_its_end_and_stops_when_the_face_is_lost(self):
+        studio = Studio(pan=0, height=0.05, zoom=11000, shot='knee_shot').run(1)
+        self.assertEqual(studio.zooming[0], -1)
+        goal = studio.tracker.by_position.target['zoom']
+        self.assertGreater(studio.camera['zoom'] - goal, 500)
+        studio.run(30, blink=lambda k: True)
+        self.assertEqual(studio.zooming, (0, 0))
+        self.assertAlmostEqual(studio.camera['zoom'], goal, delta=50)
+
+    def test_the_zoom_never_runs_faster_than_allowed(self):
+        for height in range(20, 120):
+            studio = Studio(height=height / 1000, zoom=9000, max_zoom=1).run(1)
+            self.assertLessEqual(studio.tracker.by_position.speeds['zoom'], 2, height)
+
+    def test_zoom_off_leaves_the_zoom_alone(self):
+        studio = Studio(pan=200, height=0.02, zoom=5000, max_zoom=-1).run(20)
+        self.assertEqual(studio.camera['zoom'], 5000)
+        self.assertLess(studio.off()[0], 0.06)
+        self.assertEqual(studio.state, 'in_position')
+
+    def test_a_camera_that_does_not_answer_for_a_moment_has_not_arrived(self):
+        move = follow.ByPosition()
+        move.going = {'pan': 1}
+        move.target, move.sent, move.start = {'pan': 700, 'tilt': 0, 'zoom': 0}, 0.0, {'pan': 0, 'tilt': 0, 'zoom': 0}
+        for tenth in range(12):
+            move.note(tenth / 10, {'pan': 15 * tenth, 'tilt': 0, 'zoom': 0, 'at': tenth / 10})
+        for tenth in range(12, 20):
+            move.note(tenth / 10, {'pan': 165, 'tilt': 0, 'zoom': 0, 'at': 1.1})
+        self.assertIsNotNone(move.target)
+
+    def test_the_page_is_told_which_way_the_camera_goes(self):
+        studio = Studio(pan=400, tilt=-100, height=0.12, zoom=0, max_pan=1).run(1.5)
+        self.assertEqual(studio.tracker.going(), {'pan': 1, 'tilt': 1, 'zoom': 1})
+        studio.run(40)
+        self.assertEqual(studio.tracker.going(), {})
+
+    def test_a_shot_beyond_the_end_of_the_zoom_is_told(self):
+        wide = Studio(height=0.4, zoom=3000)
+        limits = set()
+        while wide.camera['zoom'] > 200:
+            limits.add(wide.run(0.1).tracker.by_position.limit)
+        self.assertEqual(limits, {0})     # not before the end is reached
+        self.assertEqual(wide.run(10).tracker.by_position.limit, -1)
+        self.assertEqual(wide.state, 'in_position')
+        wide.height = 0.25                # a step back, and the shot fits
+        self.assertEqual(wide.run(10).tracker.by_position.limit, 0)
+        wide.height = 0.4
+        self.assertEqual(wide.run(10).tracker.by_position.limit, -1)
+        self.assertEqual(wide.run(3, blink=lambda k: True).tracker.by_position.limit, 0)
+        self.assertEqual(Studio(height=0.4, zoom=0, max_zoom=-1).run(5).tracker.by_position.limit, 0)
+        self.assertEqual(Studio(height=0.0005, zoom=follow.ZOOM_MAX).run(5).tracker.by_position.limit, 1)
+
+    def test_a_pan_at_its_end_does_not_keep_the_zoom_from_beginning(self):
+        studio = Studio(pan=200, height=0.055, zoom=9000)
+        rate, studio.rate = studio.rate, lambda axis, fast: 0.0 if axis == 'pan' else rate(axis, fast)
+        studio.run(30)
+        self.assertLess(abs(studio.off()[1]), 0.06)
+        self.assertEqual(studio.tracker.by_position.top, follow.ZOOM_MAX)
+
+    def test_a_head_that_turns_does_not_make_the_zoom_restless_during_a_chase(self):
+        height = 0.25 / math.exp(follow.ln_magnification(3000))
+        studio, zooming = Studio(height=height, zoom=3000, max_pan=1).run(5), 0
+        studio.walk = (60.0, 0.0)
+        studio.run(2)
+        for tenth in range(200):
+            studio.height = height * (1 + 0.09 * math.sin(tenth / 8))
+            zooming += studio.run(0.1).zooming != (0, 0)
+        self.assertEqual(studio.state, 'moving')
+        self.assertEqual(zooming, 0)
+
+    def test_the_size_is_kept_while_the_camera_chases_a_walking_face(self):
+        studio = Studio(height=0.25 / math.exp(follow.ln_magnification(3000)), zoom=3000, max_pan=1).run(5)
+        studio.walk = (60.0, 0.0)
+        for _ in range(300):
+            studio.height *= 1.002
+            studio.run(0.1)
+        self.assertLess(abs(studio.off()[1]), 0.3)
+
+    def test_nothing_moves_without_a_fresh_position(self):
+        t = Tracker(Settings())
+        seen(t, [face(1, 0.9, 0.5, 0.2)], 10.0)
+        self.assertEqual(t.step(10.0, None, True)[1], 'no_position')
+        old = {'pan': 0, 'tilt': 0, 'zoom': 0, 'at': 10.0 - follow.POSITION_STALE - 0.1}
+        self.assertEqual(t.step(10.0, old, True)[1], 'no_position')
+
+
+class ByTime(unittest.TestCase):
+    """The same studio, with nothing said about where the camera is."""
+
+    def framed(self, studio, tolerance=0.06):
+        distance, size = studio.off()
+        self.assertLess(distance, tolerance)
+        self.assertLess(abs(size), tolerance)
+
+    def test_a_face_is_framed_at_any_zoom_without_leaving_the_picture(self):
+        for zoom in (0, 5000, 10000, 15000):
+            times = math.exp(follow.ln_magnification(zoom))
+            side = follow.COUNTS_PER_SIDE / times
+            studio = Studio(pan=0.4 * side, tilt=0.2 * side, height=0.25 / times, zoom=zoom).run(60, False)
+            with self.subTest(zoom=zoom):
+                self.framed(studio)
+                self.assertEqual(studio.lost, 0)
+
+    def test_another_shot_is_reached_in_and_out(self):
+        studio = Studio(height=0.05, zoom=9000, pan=60).run(60, False)
+        for shot in ('head_and_shoulders', 'medium_long_shot', 'medium_close_shot_left'):
+            studio.tracker.s.update({'shot': shot})
+            studio.run(90, False)
+            with self.subTest(shot=shot):
+                self.framed(studio)
+                self.assertEqual(studio.lost, 0)
+
+    def test_a_camera_at_its_widest_still_pans_and_tilts(self):
+        studio = Studio(pan=600, tilt=200, height=0.35, zoom=0, shot='knee_shot').run(60, False)
+        self.assertLess(studio.off()[0], 0.06)
+
+    def test_a_zoom_changes_how_far_a_nudge_is_taken_to_go(self):
+        studio = Studio(pan=250, height=0.02, zoom=8000).run(60, False)
+        # Zoomed in since: the measured rate is the one at the zoom as it is now.
+        now = studio.rate('pan', 1) / studio.side(studio.camera['zoom'])
+        rates = studio.tracker.by_time.rate
+        self.assertAlmostEqual(rates['pan'] / now, 1.0, delta=0.35)
+        before = dict(rates)
+        studio.tracker.by_time.nudge, studio.tracker.by_time.scale = {'zoom': (0.7, 1.0)}, 0.0
+        studio.tracker.by_time._learn({'zoom': 0.0}, math.log(2))
+        self.assertAlmostEqual(rates['pan'], 2 * before['pan'])
+
+    def test_a_far_face_is_reached_in_a_few_long_nudges(self):
+        for zoom, most in ((0, 6), (9768, 5)):
+            studio = Studio(pan=0.7 * follow.COUNTS_PER_SIDE / math.exp(follow.ln_magnification(zoom)),
+                            height=0.25 / math.exp(follow.ln_magnification(zoom)), zoom=zoom).run(40, False)
+            with self.subTest(zoom=zoom):
+                self.framed(studio)
+                self.assertLessEqual(len(studio.sent), most)
+
+    def test_pan_and_tilt_never_run_together_with_a_zoom(self):
+        studio = Studio(pan=250, height=0.02, zoom=8000).run(60, False)
+        self.framed(studio)
+        kinds = {'zoom' if 'zoom' in d.nudge else 'place' for _, d in studio.sent}
+        self.assertEqual(kinds, {'zoom', 'place'})
+        self.assertFalse(any('zoom' in d.nudge and len(d.nudge) > 1 for _, d in studio.sent))
+
+    def test_a_face_that_paces_is_framed_again_once_it_stands(self):
+        studio = Studio(height=0.05, zoom=11000)
+        for k in range(12):
+            studio.walk = ((25.0, -25.0)[k % 2], 0.0)
+            studio.run(1.5, False)
+        studio.walk = (0.0, 0.0)
+        self.framed(studio.run(30, False))
+
+    def test_a_face_dropped_now_and_then_is_still_framed(self):
+        self.framed(Studio(pan=200, height=0.05, zoom=9000).run(60, False, blink=lambda k: k % 7 == 0))
+
+    def test_the_end_of_the_range_does_not_make_the_later_nudges_long(self):
+        studio = Studio(pan=60, height=0.05, zoom=11000)
+        studio.PAN_SPEED = 0.0
+        studio.run(60, False)
+        self.assertGreaterEqual(min(studio.tracker.by_time.rate.values()), follow.RATE_MIN)
+        # The face is now on the other side and the camera is free again.
+        studio.PAN_SPEED = Studio.PAN_SPEED
+        studio.face[0] = -60.0
+        studio.lost = 0
+        studio.run(40, False)
+        self.framed(studio)
+        self.assertEqual(studio.lost, 0)
+
+    def test_a_zoom_that_was_at_its_widest_does_not_leap_in(self):
+        # Too close at the widest zoom for a while, then a step back.
+        for seconds in (5, 10, 15, 20, 25, 30, 40):
+            for top in (1, 7):
+                studio = Studio(height=0.4, zoom=0, max_zoom=top).run(seconds, False)
+                studio.height = 0.12
+                studio.run(90, False)
+                with self.subTest(seconds=seconds, top=top):
+                    self.framed(studio)
+                    self.assertEqual(studio.lost, 0)
+
+
+class LostFace(unittest.TestCase):
+    """Where a face was last seen says on which side of the picture it went."""
 
     def setUp(self):
-        self.s = Settings()
-        self.s.update({'delay': 1.0, 'max_pan': 10, 'max_tilt': 10, 'max_zoom': -1})
-        _, self.h, self.eye_line, self.goal_x = follow.SHOTS[self.s.shot]
-        self.scale = 1.0    # of the wanted face size
+        self.t = Tracker(Settings())
 
-    def see(self, t, ux, now, uy=0.0):
-        """A face ux and uy shorter sides away from the goal, in a 16:9 picture."""
-        x = self.goal_x + ux * 9 / 16
-        eye = self.eye_line + uy
-        h = self.h * self.scale
-        t.observe(Detection([face(1, x, eye + 0.12 * h, h, eye=eye)], 20, now, 16 / 9))
+    def see(self, faces, now):
+        self.t.observe(Detection(faces, 20, now, 16 / 9))
 
-    def settle(self, t, ux, start, drive, steps=14):
-        """Steps through the seconds after a pulse with the picture at ux, as
-        the loop does every 0.1 s, and returns the time it is believed again."""
-        now = start
-        for _ in range(steps):
-            now = round(now + 0.1, 3)
-            for _ in range(10):   # the stream delivers many detections to a tick
-                self.see(t, ux, now)
-            again, state, _ = t.step(now)
-            if again.pan_for or again.tilt_for or not t.place.busy(now):
-                return now   # the next pulse starts as soon as the settling ends
-            self.assertEqual((again.pan, again.tilt), (0, 0))
-        self.fail('never settled')
-
-    def first_pulse(self, ux, uy=0.0):
-        t = Tracker(self.s)
-        for k in range(30):
-            now = k * 0.1
-            self.see(t, ux, now, uy)
-            drive, _, _ = t.step(now)
-            if drive.pan_for or drive.tilt_for:
-                return t, drive, now
-        self.fail('no pulse')
-
-    def closed_loop(self, rate, ux=0.4):
-        """Errors before each pulse of a camera that moves the picture rate
-        shorter sides per second and speed unit, at once."""
-        t = Tracker(self.s)
-        before = []
-        for k in range(400):
-            now = k * 0.1
-            self.see(t, ux, now)
-            drive, _, _ = t.step(now)
-            if drive.pan_for:
-                before.append(ux)
-                ux -= drive.pan * rate * drive.pan_speed * drive.pan_for
-        return before, ux
-
-    def test_a_pulse_covers_a_little_less_than_the_distance_at_the_assumed_rate(self):
-        for error in (0.4, 0.2):
-            _, drive, _ = self.first_pulse(error)
-            covered = drive.pan_for * drive.pan_speed * follow.RATE_PRIOR
-            self.assertAlmostEqual(covered, follow.PULSE_GAIN * error, places=2)
-            self.assertEqual((drive.tilt, drive.tilt_for), (0, None))
-
-    def test_a_higher_speed_never_makes_a_pulse_too_short_to_time(self):
-        self.s.update({'max_pan': 24})
-        _, drive, _ = self.first_pulse(0.6)
-        self.assertGreater(drive.pan_speed, 1)
-        self.assertGreaterEqual(drive.pan_for, follow.TARGET_PULSE * 0.9)
-
-    def test_nothing_is_judged_while_the_pulse_settles(self):
-        t, drive, start = self.first_pulse(0.4)
-        over = start + drive.pan_for + follow.SETTLE
-        for now in (start + 0.1, over - 0.05):
-            self.see(t, 0.4, now)
-            again, state, _ = t.step(now)
-            self.assertEqual((again.idle(), state), (True, 'moving'), now)
-        # Then the delay runs again before the next pulse.
-        ready = self.settle(t, 0.4, over - 0.05, drive)
-        self.see(t, 0.4, ready)
-        self.assertEqual(t.step(ready)[1], 'waiting')
-        self.see(t, 0.4, ready + self.s.delay + 0.01)
-        self.assertTrue(t.step(ready + self.s.delay + 0.01)[0].pan_for)
-
-    def test_a_picture_that_still_moves_is_not_believed_yet(self):
-        t, drive, start = self.first_pulse(0.4)
-        # The picture keeps going for a second after the stop, far later than the usual settling.
-        now, ux = start, 0.4
-        while now < start + drive.pan_for + 1.0:
-            now = round(now + 0.1, 3)
-            ux -= 0.03
-            self.see(t, ux, now)
-            self.assertEqual(t.step(now)[1], 'moving', now)
-        # Standing still it is believed after a moment, and at the latest after SETTLE_MAX.
-        ready = self.settle(t, ux, now, drive)
-        self.assertLessEqual(ready, now + 0.5)
-        self.assertLessEqual(ready, start + drive.pan_for + follow.SETTLE_MAX + 0.1)
-
-    def test_a_picture_that_never_stands_still_is_believed_after_the_longest_settling(self):
-        t, drive, start = self.first_pulse(0.4)
-        now, ux = start, 0.4
-        while t.place.busy(now) and now < start + 5:
-            now = round(now + 0.1, 3)
-            ux -= 0.03
-            self.see(t, ux, now)
-            t.step(now)
-        self.assertLessEqual(now, start + drive.pan_for + follow.SETTLE_MAX + 0.15)
-
-    def test_a_camera_slower_than_assumed_is_approached_without_going_past(self):
-        before, after = self.closed_loop(0.3)
-        self.assertLessEqual(abs(after), 0.05)
-        self.assertLessEqual(len(before), 4)
-        self.assertTrue(all(u > 0 for u in before), before)
-        self.assertGreater(after, -0.05)
-
-    def test_a_camera_faster_than_assumed_ends_inside_the_dead_zone(self):
-        before, after = self.closed_loop(0.9)
-        self.assertLessEqual(abs(after), 0.05)
-        self.assertLessEqual(len(before), 4)
-
-    def test_the_rate_is_what_the_picture_went_per_speed_and_second(self):
-        t, drive, start = self.first_pulse(0.4)
-        went = 0.3 * drive.pan_speed * drive.pan_for
-        self.settle(t, 0.4 - went, start, drive)
-        self.assertLess(t.place.rate['pan'], follow.RATE_PRIOR)
-        self.assertGreater(t.place.rate['pan'], 0.3)
-
-    def test_a_face_that_went_the_other_way_teaches_nothing(self):
-        t, drive, start = self.first_pulse(0.4)
-        self.settle(t, 0.6, start, drive)
-        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
-
-    def test_one_measurement_moves_the_rate_by_at_most_a_factor(self):
-        t, drive, start = self.first_pulse(0.4)
-        self.settle(t, -5.0, start, drive)   # the picture "went" far more than a pulse can
-        self.assertLessEqual(t.place.rate['pan'], follow.RATE_PRIOR * (1 + follow.RATE_SMOOTHING * (follow.RATE_STEP - 1)) + 1e-9)
-
-    def test_a_correction_outside_a_tiny_dead_zone_still_gets_the_shortest_pulse(self):
-        self.s.update({'dead_zone': 1})
-        _, drive, _ = self.first_pulse(0.02)
-        self.assertEqual(drive.pan, 1)
-        self.assertEqual(drive.pan_for, follow.MIN_PULSE)
-
-    def test_a_zoom_that_moves_the_picture_too_teaches_nothing(self):
-        self.s.update({'max_zoom': 4})
-        self.scale = 0.5    # too small a face: the zoom runs with the pulse
-        t, drive, start = self.first_pulse(0.4)
-        self.assertEqual(t.zoom.moving, True)
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
-        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
-
-    def test_a_zoom_that_was_stopped_as_the_pulse_started_teaches_nothing(self):
-        self.s.update({'max_zoom': 4})
-        t = Tracker(self.s)
-        t.zoom.moving = True     # on its way, and the face now has the wanted size
-        before = dict(t.place.rate)
-        for k in range(30):
-            now = k * 0.1
-            self.see(t, 0.4, now)
-            drive, _, _ = t.step(now)
-            if drive.pan_for:
-                break
-        self.assertFalse(t.zoom.moving)
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, now, drive)
-        self.assertEqual(t.place.rate, before)
-
-    def test_a_face_that_takes_over_during_a_pulse_teaches_nothing(self):
-        t, drive, start = self.first_pulse(0.4)
-        # A face twice the size appears and is followed instead.
-        x = self.goal_x
-        t.observe(Detection([face(1, x, 0.5, self.h), face(2, x, 0.5, self.h * 2)], 20, start + 0.05, 16 / 9))
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
-        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
-
-    def test_a_face_that_joins_the_followed_ones_during_a_pulse_teaches_nothing(self):
-        self.s.update({'mode': 'all'})
-        t, drive, start = self.first_pulse(0.4)
-        x = self.goal_x
-        t.observe(Detection([face(1, x, 0.5, self.h), face(2, x + 0.3, 0.5, self.h)], 20, start + 0.05, 16 / 9))
-        self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
-        self.assertEqual(t.place.rate['pan'], follow.RATE_PRIOR)
-
-    def test_pulses_and_what_was_learned_are_logged(self):
+    def test_a_face_that_vanishes_is_logged_once_with_where_it_was_last_seen(self):
+        edge = face(1, 0.04, 0.3, 0.2)
+        self.see([edge], 0.0)
         with self.assertLogs('follow', 'INFO') as logged:
-            t, drive, start = self.first_pulse(0.4)
-            self.settle(t, 0.4 - 0.3 * drive.pan_speed * drive.pan_for, start, drive)
-        text = '\n'.join(logged.output)
-        self.assertIn('pulse: pan +1', text)
-        self.assertIn('settled: pan 0.400 ->', text)
-        self.assertIn('rate 0.700 ->', text)
+            self.see([], 0.1)
+            self.see([], 0.2)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn('face lost: no face in the detection', logged.output[0])
+        self.assertIn('left -0.01 top 0.20 right 0.09 bottom 0.40, height 0.200', logged.output[0])
 
-    def test_tilt_pulses_for_its_own_error(self):
-        _, drive, _ = self.first_pulse(0.0, 0.3)
-        self.assertEqual((drive.pan, drive.tilt), (0, 1))
-        self.assertTrue(drive.tilt_for)
+    def test_a_stream_gone_quiet_is_logged_once_too(self):
+        self.see([face(1, 0.5, 0.3, 0.2)], 0.0)
+        with self.assertLogs('follow', 'INFO') as logged:
+            self.t.step(0.5)
+            self.t.step(follow.STALE + 0.5)
+            self.t.step(follow.STALE + 0.6)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn('no detection for', logged.output[0])
 
+    def test_a_face_that_is_seen_again_can_be_lost_again(self):
+        self.see([face(1, 0.5, 0.3, 0.2)], 0.0)
+        with self.assertLogs('follow', 'INFO') as logged:
+            self.see([], 0.1)
+            self.see([face(1, 0.5, 0.3, 0.2)], 0.2)
+            self.see([], 0.3)
+        self.assertEqual(len(logged.output), 2)

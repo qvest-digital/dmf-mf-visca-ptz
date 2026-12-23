@@ -25,9 +25,10 @@ import auth as signin
 import follow
 from store import Store
 
-# The pulses and the rates learned from them, to the pod's log.
+# The moves and nudges of the follower, to the pod's log.
 logging.getLogger('follow').setLevel(logging.INFO)
 logging.getLogger('follow').addHandler(logging.StreamHandler())
+log = logging.getLogger('follow')
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
@@ -61,7 +62,56 @@ def from_percent(percent, top):
 
 # The last commands sent to the camera, newest last, kept in memory only:
 # what was sent when is what explains a camera that did not move.
-LOG_LINES = 10000
+LOG_LINES = 25000
+# Seconds between two packets to a Sony camera. A stop that follows another
+# packet closer than this has been seen not to take effect: the camera went on
+# moving until the next stop, a second later, and the face left the picture.
+PACKET_GAP = 0.05
+# A Sony camera answers from its port 65000 to port 52381 of the sender's
+# address, not to the port the command came from. Behind NAT a reply is let
+# through only when the pod has sent to that port before, from the port the
+# reply goes to: the connection tracking then takes it for an answer. The
+# port was read off a capture of an SRG-300H; VISCA_REPLY_PORT sets another.
+REPLY_PORT = int(os.environ.get('VISCA_REPLY_PORT') or 65000)
+# Seconds between the position inquiries, and between the datagrams that keep
+# the reply path open (UDP tracking entries expire within 30 s unanswered).
+POLL_EVERY = 0.1
+PUNCH_EVERY = 10.0
+# Seconds without a reply after which the camera is said not to answer.
+SILENT_AFTER = 3.0
+# With VISCA_FEEDBACK=0 the controller neither asks the camera where it is nor
+# listens for what it sends back.
+FEEDBACK = os.environ.get('VISCA_FEEDBACK', '1') != '0'
+
+
+def parse_sony(data):
+    """Reads a Sony VISCA over IP datagram: (payload type, sequence number,
+    VISCA payload), or None when it is not one."""
+    if len(data) < 8:
+        return None
+    kind = int.from_bytes(data[0:2], 'big')
+    length = int.from_bytes(data[2:4], 'big')
+    payload = data[8:8 + length]
+    if len(payload) != length:
+        return None
+    return kind, int.from_bytes(data[4:8], 'big'), payload
+
+
+def _signed(nibbles):
+    value = 0
+    for n in nibbles:
+        value = (value << 4) | (n & 0x0F)
+    return value - 0x10000 if value >= 0x8000 else value
+
+
+def parse_position(payload):
+    """The answer to an inquiry: {'pan', 'tilt'} for 90 50 followed by four
+    nibbles each, {'zoom'} for four nibbles alone, None for anything else."""
+    if len(payload) == 11 and payload[:2] == b'\x90\x50' and payload[-1] == 0xFF:
+        return {'pan': _signed(payload[2:6]), 'tilt': _signed(payload[6:10])}
+    if len(payload) == 7 and payload[:2] == b'\x90\x50' and payload[-1] == 0xFF:
+        return {'zoom': _signed(payload[2:6]) & 0xFFFF}
+    return None
 command_log = collections.deque(maxlen=LOG_LINES)
 
 
@@ -86,6 +136,12 @@ class ViscaController:
         # Who is sending, as the log shows it: a person at the controls or the
         # follower. Changed only with the camera lock held.
         self.origin = 'manual'
+        self.last_packet = 0.0   # when the last Sony packet went out, to keep the camera's gap
+        # Where the camera says it is: pan, tilt and zoom in its own units, with
+        # the time each was read.
+        self.position = {'pan': None, 'tilt': None, 'zoom': None, 'pan_at': None, 'zoom_at': None}
+        self.replies = 0         # datagrams of the camera that were understood
+        self.reply_at = None
 
     @contextlib.contextmanager
     def sent_by(self, origin):
@@ -103,7 +159,11 @@ class ViscaController:
         hex_str = f"{val:04x}" 
         return bytes([int(c, 16) for c in hex_str])
 
-    def _send_raw(self, packet):
+    def _send_raw(self, packet, kind=b'\x01\x00', logged=True):
+        if self.connection_type == 'sony_udp':
+            wait = self.last_packet + PACKET_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
         try:
             if self.connection_type == 'serial' and self.ser:
                 self.ser.write(packet)
@@ -113,12 +173,14 @@ class ViscaController:
                 # Sony VISCA over IP: payload type 0x0100 (VISCA command),
                 # payload length and a sequence number ahead of the VISCA bytes.
                 self.seq = (self.seq + 1) & 0xFFFFFFFF
-                header = b'\x01\x00' + len(packet).to_bytes(2, 'big') + self.seq.to_bytes(4, 'big')
-                self.sock.send(header + packet)
+                header = kind + len(packet).to_bytes(2, 'big') + self.seq.to_bytes(4, 'big')
+                self.sock.sendto(header + packet, self.peer)
             else:
                 return False
-            self._log(packet)
-            self.sent += 1
+            if logged:
+                self._log(packet)
+                self.sent += 1
+            self.last_packet = time.monotonic()
             return True
         except Exception as e:
             print(f"TX Raw Error: {e}")
@@ -183,21 +245,89 @@ class ViscaController:
             if self.sock: self.sock.close()
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             # The camera answers on UDP 52381 whatever the sender's source
-            # port. Nothing here reads the answers; binding there keeps them
-            # from being refused with ICMP where they do arrive.
+            # port, which is why this one is bound there.
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(('0.0.0.0', int(local_port)))
-            # Resolves the host once rather than on every packet.
-            self.sock.connect((ip, int(port)))
-            self.peer = (ip, int(port))
+            # Not connected: a connected socket takes datagrams only from the
+            # port it sends to, and the camera answers from another one.
+            self.peer = (socket.gethostbyname(ip), int(port))
             self.seq = 0
+            self.replies, self.reply_at = 0, None
+            self.position = {'pan': None, 'tilt': None, 'zoom': None, 'pan_at': None, 'zoom_at': None}
             # Control command RESET: the camera expects sequence numbers from 1 again.
-            self.sock.send(b'\x02\x00\x00\x01\x00\x00\x00\x00\x01')
+            self.sock.sendto(b'\x02\x00\x00\x01\x00\x00\x00\x00\x01', self.peer)
             self.connection_type = 'sony_udp'
             self.target = {'mode': 'sony_udp', 'ip': ip, 'port': int(port)}
+            if FEEDBACK:
+                socketio.start_background_task(self._read_replies, self.sock)
+                socketio.start_background_task(self._poll_position, self.sock)
             return True, f"Connected Sony VISCA over IP: {ip}:{port}"
         except Exception as e:
             return False, str(e)
+
+    def _read_replies(self, sock):
+        """Takes in what the camera sends back, from whichever port, until
+        this socket is closed or replaced."""
+        sock.settimeout(1.0)   # closing it does not wake a read that waits
+        while self.sock is sock and sock.fileno() >= 0:
+            try:
+                data, source = sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except (OSError, EOFError):
+                return
+            if source[0] != self.peer[0]:
+                continue
+            frame = parse_sony(data)
+            if frame is None:
+                continue
+            position = parse_position(frame[2])
+            if position is None:
+                continue
+            now = time.monotonic()
+            if self.replies == 0:
+                log.info("the camera answers: %s", position)
+            self.replies += 1
+            self.reply_at = now
+            self.position.update(position)
+            if 'pan' in position:
+                self.position['pan_at'] = now
+            else:
+                self.position['zoom_at'] = now
+
+    def _poll_position(self, sock):
+        """Asks for pan, tilt and zoom, and keeps the way back for the answers
+        open, for as long as this socket is the camera's link."""
+        started = punched = time.monotonic()
+        warned = False
+        self._punch(sock)
+        while self.sock is sock and sock.fileno() >= 0:
+            now = time.monotonic()
+            if now - punched >= PUNCH_EVERY:
+                self._punch(sock)
+                punched = now
+            silent = now - (self.reply_at or started) > SILENT_AFTER
+            if silent and not warned:
+                log.info("the camera does not answer: no reply for %.0f s", SILENT_AFTER)
+            warned = silent
+            try:
+                with lock:
+                    # A nudge is timed, and the gap after an inquiry would
+                    # delay its stop.
+                    if self.sock is sock and self.connection_type == 'sony_udp' and follower.nudge is None:
+                        self._send_raw(b'\x81\x09\x06\x12\xff', kind=b'\x01\x10', logged=False)
+                        self._send_raw(b'\x81\x09\x04\x47\xff', kind=b'\x01\x10', logged=False)
+            except OSError:
+                pass
+            socketio.sleep(POLL_EVERY)
+
+    def _punch(self, sock):
+        """A datagram from the port the answers go to, to the port they come
+        from, so that tracking along the way lets them in."""
+        try:
+            sock.sendto(b'\x00', (self.peer[0], REPLY_PORT))
+        except OSError:
+            pass
 
     def connect_tcp(self, ip, port=5678):
         self._reset()
@@ -260,6 +390,16 @@ class ViscaController:
             else: return 0x03
 
         self.send_visca(b'\x01\x06\x01' + bytes([p, t, dir_byte(pan_dir), dir_byte(tilt_dir)]))
+
+    def move_absolute(self, pan, tilt, pan_speed, tilt_speed):
+        """Goes to a pan and tilt position, in the camera's own units, and stops
+        there. An inverted axis counts the other way, as it moves the other way."""
+        if self.invert_pan: pan = -pan
+        if self.invert_tilt: tilt = -tilt
+        p = max(1, min(24, int(pan_speed)))
+        t = max(1, min(20, int(tilt_speed)))
+        self.send_visca(b'\x01\x06\x02' + bytes([p, t]) + self._to_nibbles(int(pan) & 0xFFFF)
+                        + self._to_nibbles(int(tilt) & 0xFFFF))
 
     def zoom(self, action, z_override=None):
         z = int(z_override) if z_override is not None else self.zoom_speed
@@ -504,9 +644,9 @@ class Follower:
     read by one background task, the camera driven by a loop ten times a
     second; both only ever hold the lock briefly."""
 
-    REFRESH = 1.0  # seconds after which an unchanged drive is sent again
-    ZOOM_REFRESH = 0.25  # the same for a zoom in motion
-    ZOOM_GAP = 0.04  # seconds between a pan/tilt packet and the zoom after it
+    REFRESH = 1.0  # seconds after which a camera held still is told so again
+    ZOOM_REFRESH = 0.5  # the same for a zoom
+    STOP_AGAIN = 0.15  # seconds after the stop of a nudge at which it is sent once more
 
     def __init__(self):
         self.settings = follow.Settings()
@@ -527,9 +667,11 @@ class Follower:
         self.wait = None
         self.error = None
         self.drive = follow.Drive()
-        self.last_pt = self.last_zoom = None
-        self.pulse, self.pulse_end = None, 0.0   # the pulse whose stop is pending, and when it is due
-        self.sent_at = self.zoom_sent_at = 0.0
+        self.told = None           # what the page last heard of lacks_position
+        self.by_position = None    # how the last tick drove the camera, None before the first
+        self.nudge = None          # the nudge whose stop is pending
+        self.zoom, self.zoom_at = None, 0.0   # what the zoom was last told by position, and when
+        self.held_at = None        # when the camera was last told to stand still, None while it need not
         self.loop_running = False
 
     def load(self, data):
@@ -582,7 +724,7 @@ class Follower:
             if enabled and not self.enabled:
                 self.enabled, self.error = True, None
                 self.tracker.reset()
-                self.last_pt = self.last_zoom = None
+                self.held_at = self.by_position = None
                 self.ensure_loop()
             elif not enabled:
                 self.disable()
@@ -607,6 +749,7 @@ class Follower:
         self.stream_on = True
         self.stream_state, self.stream_detail = 'connecting', ''
         self.tracker.reset()
+        self.by_position = None    # the next tick halts what the tracker has forgotten
         socketio.start_background_task(self._read, self.generation, self.url, self.key)
         self.ensure_loop()
 
@@ -644,90 +787,148 @@ class Follower:
 
     def halt(self):
         with lock, ptz.sent_by('auto'):
-            self.pulse = None   # a pulse's own stop is no longer due
+            self.nudge = self.zoom = None   # a nudge's own stop is no longer due
             for _ in range(2):
                 ptz.move('stop')
                 ptz.zoom('stop')
-            self.last_pt = self.last_zoom = None
+            self.held_at = None
+
+    def goes_by_position(self):
+        """True when the camera is sent to positions, which takes one that has
+        said where it is on this link: a Sony camera over UDP. Any other is
+        driven by time."""
+        return FEEDBACK and ptz.connection_type == 'sony_udp' \
+            and None not in ptz.position.values()
+
+    def lacks_position(self):
+        """True when a camera is connected that can only be followed by time.
+        It is known before following starts, as the camera is asked for its
+        position from the moment it is connected."""
+        return ptz.connection_type is not None and not self.goes_by_position()
+
+    def position(self):
+        """The camera's position, counting up to the right and upwards."""
+        pos = ptz.position
+        return {'pan': -pos['pan'] if ptz.invert_pan else pos['pan'],
+                'tilt': -pos['tilt'] if ptz.invert_tilt else pos['tilt'],
+                'zoom': pos['zoom'], 'at': min(pos['pan_at'], pos['zoom_at'])}
 
     def tick(self, now):
         if not self.enabled:
             return
+        by_position = self.goes_by_position()
+        if by_position != self.by_position:
+            # Neither way ends a move of the other, or one made by hand.
+            log.info("following goes by %s", "the camera's position" if by_position else "time")
+            self.halt()
+            self.tracker.reset_moves()
+            self.by_position = by_position
+        if self.nudge is not None and (self.stream_state != 'connected'
+                                       or 'zoom' in self.nudge and self.settings.max_zoom < 0):
+            # The next nudge would replace its stop, and a zoom switched off
+            # is not to run on.
+            self.halt()
+            self.tracker.reset_moves()
         if self.stream_state != 'connected':
             drive, state, wait = follow.Drive(), 'no_stream', None
+            self.tracker.reset_moves()   # or a zoom stopped now would go on later
         else:
-            drive, state, wait = self.tracker.step(now)
+            drive, state, wait = self.tracker.step(now, self.position() if by_position else None, by_position)
+        if state == 'no_face' and self.state != 'no_face' and not by_position:
+            # The face is gone, so the camera is told to stand still now, not
+            # at the next refresh.
+            self.held_at = None
         self.drive, self.state, self.wait = drive, state, wait
         try:
-            self._send(drive, now)
+            if by_position:
+                self._send_to(drive, now)
+            else:
+                self._send(drive, now)
         except OSError as e:
             self.disable(str(e))
 
-    def _send(self, drive, now):
-        pt = (drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
-        zoom = (drive.zoom, drive.zoom_speed)
-        due = now - self.sent_at >= self.REFRESH
+    def _send_to(self, drive, now):
+        """Sends pan and tilt to a position and the zoom off at a speed. The
+        camera ends the first itself, and a stop or a repeat would only cut it
+        short; the zoom is told again, as a lost stop would leave it running."""
+        zooms = self.settings.max_zoom >= 0 or self.zoom not in (None, (0, 0))
+        zoom_due = zooms and (drive.zoom != self.zoom or now - self.zoom_at >= self.ZOOM_REFRESH)
+        if drive.to is None and not zoom_due:
+            return
         with lock, ptz.sent_by('auto'):
             if not self.enabled:
                 return  # switched off since the drive was computed
             if not ensure_connected()[0]:
                 raise OSError("camera not connected")
-            before, sent = ptz.sent, False
-            moved = False
-            pulsing = self.pulse is not None and now < self.pulse_end
-            if drive.pan_for or drive.tilt_for:
-                self._pulse(drive, now)
-                # The pulse ends itself, so the idle drives that follow are no change.
-                self.last_pt, self.sent_at, sent, moved = (0, 0, 1, 1), now, True, True
-            elif (pt != self.last_pt or due) and not pulsing:
-                ptz.move_raw(*pt[:2], pt[2], pt[3])
-                self.last_pt, self.sent_at, sent, moved = pt, now, True, True
-            if self.settings.max_zoom < 0:
-                # With zoom off the camera's zoom is left alone, a zoom
-                # already in motion apart, which is stopped once. The drive
-                # may predate the switch, so it is not what is sent.
-                zoom = (0, 0)
-                send_zoom = self.last_zoom is not None and self.last_zoom[0] != 0
+            before = ptz.sent
+            if drive.to is not None:
+                ptz.move_absolute(*drive.to, drive.pan_speed, drive.tilt_speed)
+            if zoom_due:
+                self.zoom, self.zoom_at = drive.zoom, now
+                self._run_zoom(*drive.zoom)
+                if self.settings.max_zoom < 0:
+                    self._run_zoom(*drive.zoom)   # not told again later, and one may be lost
+            if ptz.sent == before:
+                raise OSError("nothing could be sent to the camera")
+
+    @staticmethod
+    def _run_zoom(direction, fast):
+        """The camera's zoom speeds count from 0."""
+        ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[direction], max(0, fast - 1))
+
+    def _send(self, drive, now):
+        """Nudges the camera, or holds it still between nudges."""
+        with lock, ptz.sent_by('auto'):
+            if not self.enabled:
+                return  # switched off since the drive was computed
+            if not ensure_connected()[0]:
+                raise OSError("camera not connected")
+            before = ptz.sent
+            if drive.nudge:
+                self._start_nudge(drive.nudge)
+                self.held_at = None
+            elif self.nudge is None and (self.held_at is None or now - self.held_at >= self.REFRESH):
+                ptz.move_raw(0, 0, 1, 1)
+                if self.settings.max_zoom >= 0:   # with zoom off the camera's zoom is left alone
+                    ptz.zoom('stop')
+                self.held_at = now
             else:
-                zoom_due = now - self.zoom_sent_at >= (self.ZOOM_REFRESH if zoom[0] else self.REFRESH)
-                send_zoom = zoom != self.last_zoom or zoom_due
-            if send_zoom:
-                if moved:
-                    # Behind a pan/tilt packet at once, a zoom has gone unheeded.
-                    socketio.sleep(self.ZOOM_GAP)
-                ptz.zoom({1: 'tele', -1: 'wide', 0: 'stop'}[zoom[0]], zoom[1])
-                self.last_zoom, self.zoom_sent_at, sent = zoom, now, True
-            if sent:
-                if ptz.sent == before:
-                    raise OSError("nothing could be sent to the camera")
+                return
+            if ptz.sent == before:
+                raise OSError("nothing could be sent to the camera")
 
-    def _pulse(self, drive, now):
-        """Starts pan and tilt and leaves their stops to _end_pulse, so the
-        loop goes on, a Stop or a zoom is not kept waiting, and the lock is
-        held only around camera writes. Called with the lock held."""
-        runs = [(drive.pan_for, drive.pan), (drive.tilt_for, drive.tilt)]
-        ptz.move_raw(drive.pan, drive.tilt, drive.pan_speed, drive.tilt_speed)
-        token = self.pulse = object()
-        self.pulse_end = now + max(seconds for seconds, direction in runs if direction)
-        socketio.start_background_task(self._end_pulse, token, drive, runs)
+    def _start_nudge(self, nudge):
+        """Starts the axes and leaves their stops to _end_nudge, so the loop
+        goes on, a Stop is not kept waiting, and the lock is held only around
+        camera writes. Called with the lock held."""
+        self._run(nudge, 0.0)
+        token = self.nudge = dict(nudge)   # told apart by identity
+        socketio.start_background_task(self._end_nudge, token, nudge)
 
-    def _end_pulse(self, token, drive, runs):
-        """Stops each axis when its time is up, the shorter one first. The
-        camera's own stop is the end of the pulse, not the picture, which shows
-        it a fraction of a second late. A pulse that following has ended or
-        replaced in the meantime is left alone: halt() sent the stop."""
+    def _run(self, nudge, spent):
+        """Has every axis of the nudge do what it should after spent seconds."""
+        going = {axis: direction if seconds > spent else 0 for axis, (direction, _, seconds) in nudge.items()}
+        if 'zoom' in nudge:
+            self._run_zoom(going['zoom'], nudge['zoom'][1])
+        if 'pan' in nudge or 'tilt' in nudge:
+            speeds = [nudge[axis][1] if axis in nudge else 1 for axis in ('pan', 'tilt')]
+            ptz.move_raw(going.get('pan', 0), going.get('tilt', 0), *speeds)
+
+    def _end_nudge(self, token, nudge):
+        """Stops each axis when its time is up, the shorter one first. A nudge
+        that following has ended or replaced in the meantime is left alone:
+        halt() sent the stop."""
         spent = 0.0
-        for end in sorted({seconds for seconds, direction in runs if direction}):
+        ends = sorted({seconds for _, _, seconds in nudge.values()})
+        # The last stop is sent once more: one the camera did not heed leaves it moving.
+        for end in ends + [ends[-1] + self.STOP_AGAIN]:
             socketio.sleep(end - spent)
             spent = end
             with lock, ptz.sent_by('auto'):
-                if self.pulse is not token:
+                if self.nudge is not token:
                     return
-                pan, tilt = [direction if direction and seconds > end else 0 for seconds, direction in runs]
-                ptz.move_raw(pan, tilt, drive.pan_speed, drive.tilt_speed)
-        with lock:
-            if self.pulse is token:
-                self.pulse = None
+                self._run(nudge, spent)
+        self.nudge = None
 
     def ensure_loop(self):
         if not self.loop_running:
@@ -741,23 +942,30 @@ class Follower:
             try:
                 self.tick(time.monotonic())
                 count += 1
-                if count % 2 == 0 and (self.stream_on or self.enabled):
+                if count % 2 == 0 and self.news():
                     socketio.emit('follow_state', self.snapshot())
             except Exception as e:
                 print(f"follow loop: {e}")
 
+    def news(self):
+        """Whether the page has something new to show: always with a stream,
+        otherwise when a camera came, went or began to report its position."""
+        before, self.told = self.told, self.lacks_position()
+        return self.stream_on or self.enabled or self.told != before
+
     def snapshot(self):
-        d = self.drive
         return {
             'settings': self.settings.as_dict(),
             'shots': {k: v[0] for k, v in follow.SHOTS.items()},
             'modes': follow.MODES,
             'url': self.url, 'has_key': bool(self.key), 'locked': self.locked,
             'stream': {'on': self.stream_on, 'state': self.stream_state, 'detail': self.stream_detail},
-            'enabled': self.enabled, 'state': self.state, 'wait': self.wait, 'error': self.error,
-            'drive': {'pan': d.pan, 'tilt': d.tilt, 'zoom': d.zoom,
-                      'pan_speed': d.pan_speed, 'tilt_speed': d.tilt_speed, 'zoom_speed': d.zoom_speed},
+            'enabled': self.enabled, 'lacks_position': self.lacks_position(),
+            'state': self.state, 'wait': self.wait, 'error': self.error,
+            'drive': self.tracker.going() if self.enabled else {},
+            'zoom_limit': self.tracker.by_position.limit if self.enabled else 0,
             'view': self.tracker.view(),
+            'position': {k: ptz.position[k] for k in ('pan', 'tilt', 'zoom')} if FEEDBACK and ptz.connection_type == 'sony_udp' else None,
         }
 
 
@@ -937,6 +1145,7 @@ def api_follow_set():
     return jsonify(dict(follower.snapshot(), success=True))
 
 def send_page_state():
+    follower.ensure_loop()    # which tells the page when the camera begins to answer
     emit('saved_settings', saved_settings())
     emit('follow_state', follower.snapshot())
 
@@ -1071,6 +1280,7 @@ def handle_camera_settings(data):
             if isinstance(data.get(name), bool) and name not in fixed:
                 camera[name] = data[name]
         apply_inversion()
+        follower.by_position = None    # what the tracker holds counts the other way now
         persist()
     socketio.emit('saved_settings', saved_settings())
 

@@ -3,8 +3,11 @@ import socket
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera unless a test asks for them
 import follow
 from follow import Detection, Face
 
@@ -37,10 +40,12 @@ class FollowingTheCamera(unittest.TestCase):
         app.follower = self.f
         self.f.settings.update({'max_pan': 8, 'delay': 1.0})
         self.f.stream_on, self.f.stream_state, self.f.enabled = True, 'connected', True
+        self.f.by_position = False   # as after the first tick, which halts the camera
         self.client = app.app.test_client()
         self.packets()  # the connect reset
 
     def tearDown(self):
+        self.f.enabled = self.f.stream_on = False    # its loop may still run
         if app.ptz.sock:
             app.ptz.sock.close()
         self.camera.close()
@@ -67,27 +72,206 @@ class FollowingTheCamera(unittest.TestCase):
                          {bytes.fromhex('8101 0601 0101 0303 ff')})
         self.see(0.9, 1.2)
         self.f.tick(1.2)
+        app.socketio.sleep(1.0)
         pan = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
         self.assertEqual(pan[0][6:8], b'\x02\x03')  # right, tilt still
         self.assertLessEqual(pan[0][4], 8)
-        self.assertEqual(pan[-1][6:8], b'\x03\x03')  # the pulse is over and stopped by us
+        self.assertEqual(pan[-1][6:8], b'\x03\x03')  # the nudge is over and stopped by us
+
+    def report(self, now, **position):
+        """The camera saying where it is, with FEEDBACK on."""
+        if not app.FEEDBACK:
+            patcher = unittest.mock.patch.object(app, 'FEEDBACK', True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            app.ptz.position.update(pan=0, tilt=0, zoom=0x2628)
+        app.ptz.position.update(position, pan_at=now, zoom_at=now)
+
+    def go(self, *times, cx=0.9, **face):
+        for now in times:
+            self.see(cx, now, **face)
+            self.report(now)
+            self.f.tick(now)
+
+    @staticmethod
+    def number(nibbles):
+        value = sum(n << (4 * (3 - i)) for i, n in enumerate(nibbles))
+        return value - 0x10000 if value >= 0x8000 else value
+
+    def test_a_camera_that_reports_its_position_is_sent_to_one_by_the_lens(self):
+        self.go(0.0, 0.5, 1.2)
+        absolute = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 02')]
+        self.assertEqual(len(absolute), 1)
+        # 81 01 06 02 VV WW then four nibbles of pan and four of tilt. At four
+        # times the picture is a quarter of the counts wide; the frame is square.
+        self.assertEqual(self.number(absolute[0][6:10]), round(0.4 * follow.COUNTS_PER_SIDE / 4))
+        self.assertEqual(self.number(absolute[0][10:14]), 0)
+
+    def test_an_inverted_axis_is_sent_to_the_other_side(self):
+        app.ptz.invert_pan = True
+        self.go(0.0)
+        self.report(0.1, pan=100)
+        self.assertEqual(self.f.position()['pan'], -100)
+        self.report(0.1, pan=0)
+        self.go(0.5, 1.2)
+        absolute = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 06 02')]
+        self.assertEqual(self.number(absolute[0][6:10]), -round(0.4 * follow.COUNTS_PER_SIDE / 4))
+
+    def test_pan_and_zoom_are_sent_in_the_same_tick(self):
+        self.f.settings.update({'delay': 0.0})
+        self.go(0.0, cx=0.6, h=0.1)
+        kinds = [p[1:4] for p in self.packets()][-2:]
+        self.assertEqual(kinds, [bytes.fromhex('01 06 02'), bytes.fromhex('01 04 07')])
+
+    def test_a_zoom_is_told_again_and_stopped_at_its_place(self):
+        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, 0.6, cx=0.5, h=0.1)
+        tele = bytes.fromhex('8101 0407 21 ff')
+        self.assertEqual(zoom()[-2:], [tele, tele])
+        self.see(0.5, 0.8)
+        self.report(0.8, zoom=self.f.tracker.by_position.target['zoom'])
+        self.f.tick(0.8)
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
+
+    def test_a_zoom_ends_when_it_is_switched_off(self):
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, cx=0.5, h=0.1)
+        self.packets()
+        self.f.settings.update({'max_zoom': -1})
+        self.go(0.2, 1.0, 2.0, cx=0.5, h=0.1)
+        self.assertEqual([p for p in self.packets() if p[1:3] == bytes.fromhex('01 04')], [bytes.fromhex('8101 0407 00 ff')] * 2)
+
+    def test_a_zoom_stopped_with_the_stream_does_not_go_on_when_it_is_back(self):
+        self.f.settings.update({'delay': 0.0, 'max_zoom': 1})
+        self.go(0.0, 0.1, cx=0.5, h=0.1)
+        self.f.stream_state = 'error'
+        self.go(0.2, cx=0.5, h=0.1)
+        self.f.stream_state = 'connected'
+        self.packets()
+        self.f.tracker.observe(Detection([], 10, 0.3))
+        self.report(0.3)
+        self.f.tick(0.3)
+        self.assertNotIn(bytes.fromhex('8101 0407 21 ff'), self.packets())
+
+    def test_nothing_cuts_a_move_to_a_position_short(self):
+        self.go(0.0, 0.5, 1.2)
+        self.packets()
+        self.go(2.0)
+        self.f.tracker.observe(Detection([], 10, 2.1))
+        self.report(2.1)
+        self.f.tick(2.1)
+        self.assertEqual(self.f.state, 'no_face')
+        self.assertEqual([p for p in self.packets() if p[1:3] != bytes.fromhex('01 04')], [])
+
+    def test_a_camera_that_falls_silent_is_not_moved(self):
+        self.go(0.0)
+        self.packets()
+        for now in (1.5, 2.5, 3.5):
+            self.see(0.9, now)
+            self.f.tick(now)
+        self.assertEqual(self.f.state, 'no_position')
+        self.assertEqual({p for p in self.packets()}, {bytes.fromhex('8101 0407 00 ff')})
+
+    def test_a_camera_that_never_said_where_it_is_is_followed_by_time(self):
+        self.report(0.0, pan=None, tilt=None, zoom=None)
+        for now in (0.0, 1.2):
+            self.see(0.9, now)
+            self.f.tick(now)
+        self.assertIn('pan', self.f.drive.nudge)
+
+    def test_a_new_stream_stops_a_nudge_the_tracker_has_forgotten(self):
+        self.f._send(follow.Drive(nudge={'zoom': (-1, 1, 2.0)}), 0.0)
+        self.f.tracker.reset()
+        with unittest.mock.patch.object(app.socketio, 'start_background_task'):
+            self.f._start_stream()
+        self.packets()
+        self.f.tick(0.1)
+        self.assertIn(bytes.fromhex('8101 0407 00 ff'), self.packets())
+        self.assertIsNone(self.f.nudge)
+
+    def test_the_page_knows_before_following_that_the_camera_gives_no_position(self):
+        self.f.enabled = False
+        self.assertTrue(self.f.snapshot()['lacks_position'])
+        self.report(0.0)
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+        app.ptz.disconnect()
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+
+    def test_the_page_is_told_when_the_camera_begins_to_report_its_position(self):
+        self.f.enabled = self.f.stream_on = False
+        self.assertEqual([self.f.news(), self.f.news()], [True, False])
+        self.report(0.0)
+        self.assertEqual([self.f.news(), self.f.news()], [True, False])
+        self.f.stream_on = True
+        self.assertTrue(self.f.news())
+
+    def test_a_camera_that_begins_to_report_its_position_is_halted_and_goes_by_it(self):
+        for now in (0.0, 0.5, 1.2):
+            self.see(0.9, now)
+            self.f.tick(now)
+        self.assertIn('pan', self.f.drive.nudge)
+        self.packets()
+        self.go(1.3)
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+        self.assertIsNone(self.f.nudge)
+        self.assertIn(bytes.fromhex('8101 0601 0000 0303 ff'), self.packets())
+        self.go(1.4, 2.5)
+        self.assertIsNotNone(self.f.tracker.by_position.target)
 
     def moves(self):
         return [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]
 
-    def test_a_pulse_is_stopped_by_the_app_after_its_time_without_holding_the_loop(self):
-        drive = follow.Drive(pan=1, pan_speed=2, pan_for=0.2, tilt=-1, tilt_speed=1, tilt_for=0.1)
+    def test_a_nudge_is_stopped_by_the_app_after_its_time_without_holding_the_loop(self):
+        drive = follow.Drive(nudge={'pan': (1, 2, 0.2), 'tilt': (-1, 1, 0.1)})
         started = time.monotonic()
         self.f._send(drive, 0.0)
-        self.assertLess(time.monotonic() - started, 0.05, 'the send returns at once')
+        self.assertLess(time.monotonic() - started, 0.1, 'the send returns at once')
         app.socketio.sleep(0.4)
+        # The stop is sent once more, as one the camera did not heed leaves it moving.
         self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'),
-                                        bytes.fromhex('02 01 03 03')])
+                                        bytes.fromhex('02 01 03 03'), bytes.fromhex('02 01 03 03')])
+
+    def test_a_stream_that_fails_ends_the_nudge_under_way(self):
+        self.f._send(follow.Drive(nudge={'zoom': (1, 2, 3.0)}), 0.0)
+        self.packets()
+        self.f.stream_state = 'error'
+        self.f.tick(0.1)
+        self.assertIsNone(self.f.nudge)
+        self.assertIn(bytes.fromhex('8101 0407 00 ff'), self.packets())
+
+    def test_switching_zoom_off_ends_a_zoom_under_way_and_leaves_a_pan_alone(self):
+        for axis, ends in (('zoom', True), ('pan', False)):
+            self.f.settings.update({'max_zoom': 2})
+            self.f._send(follow.Drive(nudge={axis: (1, 2, 3.0)}), 0.0)
+            self.f.settings.update({'max_zoom': -1})
+            self.packets()
+            self.f.tick(0.1)
+            self.assertEqual(self.f.nudge is None, ends)
+            self.assertEqual(bytes.fromhex('8101 0407 00 ff') in self.packets(), ends)
+
+    def test_a_lost_face_stops_the_camera_at_once_not_at_the_next_refresh(self):
+        self.f.state, self.f.held_at = 'moving', 0.5
+        self.f.tick(0.6)   # no face in the tracker
+        self.assertEqual(self.f.state, 'no_face')
+        self.assertEqual(self.moves(), [bytes.fromhex('01 01 03 03')])
+        self.f.tick(0.7)
+        self.assertEqual(self.moves(), [], 'and not again until the refresh')
+
+    def test_packets_to_the_camera_keep_a_gap_it_can_heed(self):
+        app.ptz.zoom('stop', 0)
+        for _ in range(3):
+            app.ptz.move('stop')
+        times = [t for t in (line.split(' ')[0] for line in app.command_log)][-4:]
+        import datetime
+        stamps = [datetime.datetime.fromisoformat(t).timestamp() for t in times]
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        self.assertGreaterEqual(min(gaps), app.PACKET_GAP - 0.005)
 
     def test_the_log_tells_the_follower_from_a_person_at_the_controls(self):
         app.command_log.clear()
-        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=0.1), 0.0)
-        app.socketio.sleep(0.3)   # the stop of the pulse comes from a background task
+        self.f._send(follow.Drive(nudge={'pan': (1, 2, 0.1)}), 0.0)
+        app.socketio.sleep(0.3)   # the stop of the nudge comes from a background task
         self.f.halt()
         app.ptz.move('left')
         origins = [line.split(' ')[1] for line in app.command_log]
@@ -95,17 +279,17 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual(set(origins[:-1]), {'auto'})
         self.assertGreaterEqual(len(origins), 4)
 
-    def test_following_ending_cancels_the_stop_of_a_pulse_in_flight(self):
-        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=0.2), 0.0)
+    def test_following_ending_cancels_the_stop_of_a_nudge_in_flight(self):
+        self.f._send(follow.Drive(nudge={'pan': (1, 2, 0.2)}), 0.0)
         self.f.disable('stopped by hand')
         halted = self.moves()
         self.assertEqual(halted[0], bytes.fromhex('02 01 02 03'))
         app.socketio.sleep(0.4)
-        self.assertEqual(self.moves(), [], 'no stop of the pulse after the halt')
+        self.assertEqual(self.moves(), [], 'no stop of the nudge after the halt')
 
-    def test_a_pulse_in_flight_is_not_cut_short_by_the_refresh_of_an_idle_drive(self):
-        self.f._send(follow.Drive(pan=1, pan_speed=2, pan_for=2.0), 0.0)
-        self.f._send(follow.Drive(), 1.5)   # more than REFRESH later, the pulse still runs
+    def test_a_nudge_in_flight_is_not_cut_short_by_the_refresh_of_an_idle_drive(self):
+        self.f._send(follow.Drive(nudge={'pan': (1, 2, 2.0)}), 0.0)
+        self.f._send(follow.Drive(), 1.5)   # more than REFRESH later, the nudge still runs
         self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 03')])
         self.f.disable('stopped by hand')
 
@@ -121,49 +305,19 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertGreater(len(self.packets()), 0)
         self.assertGreater(first, 0)
 
-    def test_a_zoom_in_motion_is_repeated_four_times_a_second_and_a_stop_every_second(self):
-        drive = [follow.Drive(zoom=1, zoom_speed=1)]
-        self.f.tracker.step = lambda now: (drive[0], 'following', None)
+    def test_a_zoom_nudge_is_stopped_after_its_time(self):
         zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
-        for now in (0.0, 0.1, 0.3, 0.4, 0.6):
-            self.f.tick(now)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')] * 3)
-        drive[0] = follow.Drive(zoom=0)
-        for now in (0.7, 0.9, 1.7):
-            self.f.tick(now)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')] * 2)
+        self.f._send(follow.Drive(nudge={'zoom': (-1, 3, 0.1)}), 0.0)
+        app.socketio.sleep(0.4)
+        # Speeds of a nudge count from 1, the camera's zoom speeds from 0.
+        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 32 ff')] + [bytes.fromhex('8101 0407 00 ff')] * 2)
 
-    def test_with_zoom_off_the_camera_zoom_is_left_alone_but_a_zoom_in_motion_is_stopped_once(self):
+    def test_with_zoom_off_the_cameras_zoom_is_left_alone(self):
         self.f.settings.update({'max_zoom': -1})
-        drive = [follow.Drive(zoom=1, zoom_speed=1)]
-        self.f.tracker.step = lambda now: (drive[0], 'following', None)
-        zoom = lambda: [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
-        for now in (0.0, 0.5, 1.5):
+        for now in (0.0, 1.5, 3.0):
+            self.see(0.5, now, h=0.1)
             self.f.tick(now)
-        self.assertEqual(zoom(), [])
-        self.f.settings.update({'max_zoom': 1})
-        self.f.tick(2.0)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 21 ff')])
-        self.f.settings.update({'max_zoom': -1})
-        drive[0] = follow.Drive()
-        for now in (2.1, 3.5, 5.0):
-            self.f.tick(now)
-        self.assertEqual(zoom(), [bytes.fromhex('8101 0407 00 ff')])
-
-    def test_a_zoom_follows_a_pan_in_the_same_tick_with_a_gap(self):
-        self.f.tracker.step = lambda now: (follow.Drive(pan=1, pan_speed=2, zoom=1, zoom_speed=1), 'following', None)
-        self.f.tick(0.0)
-        self.assertEqual([p[1:4] for p in self.packets()],
-                         [bytes.fromhex('01 06 01'), bytes.fromhex('01 04 07')])
-
-    def test_a_drive_that_predates_switching_zoom_off_is_sent_as_a_stop(self):
-        drive = follow.Drive(zoom=1, zoom_speed=1)
-        self.f.tracker.step = lambda now: (drive, 'following', None)
-        self.f.tick(0.0)
-        self.f.settings.update({'max_zoom': -1})
-        self.f.tick(0.1)
-        zoom = [p for p in self.packets() if p[1:4] == bytes.fromhex('01 04 07')]
-        self.assertEqual(zoom, [bytes.fromhex('8101 0407 21 ff'), bytes.fromhex('8101 0407 00 ff')])
+        self.assertEqual([p for p in self.packets() if p[1:3] == bytes.fromhex('01 04')], [])
 
     def test_the_cameras_inversion_turns_the_direction_around(self):
         app.ptz.invert_pan = True
@@ -200,9 +354,9 @@ class FollowingTheCamera(unittest.TestCase):
         # The loop computes its drive outside the lock. If following is
         # switched off in between, the stale drive must not reach the camera,
         # or a zoom started after the stop packets would never end.
-        def step(now):
+        def step(now, *a):
             self.f.disable()
-            return follow.Drive(zoom=-1, zoom_speed=5), 'following', None
+            return follow.Drive(nudge={'zoom': (-1, 5, 1.0)}), 'following', None
 
         self.f.tracker.step = step
         self.f.tick(0.0)
@@ -267,6 +421,7 @@ class Persistence(unittest.TestCase):
         os.environ.pop('FACE_EVENTS_URL', None)
         app.ptz = app.ViscaController()
         app.follower = app.Follower()
+        self.addCleanup(setattr, app.follower, 'enabled', False)    # its loop goes on
 
     def test_settings_survive_a_restart_but_following_does_not(self):
         sio = app.socketio.test_client(app.app)

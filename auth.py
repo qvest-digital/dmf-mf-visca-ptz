@@ -272,8 +272,17 @@ class Auth:
 
     def callback(self):
         pending = session.get('login')
-        if (not pending or self.now() >= pending['expires']
-                or not hmac.compare_digest(pending['state'].encode(), request.args.get('state', '').encode())):
+        if not pending:
+            why = "no sign-in in the session cookie" if request.cookies.get(current_app.config['SESSION_COOKIE_NAME']) \
+                else "no session cookie"
+        elif self.now() >= pending['expires']:
+            why = "the sign-in began more than %d s ago" % LOGIN_TTL
+        elif not hmac.compare_digest(pending['state'].encode(), request.args.get('state', '').encode()):
+            why = "the state is not the one of the last sign-in"
+        else:
+            why = None
+        if why:
+            print(f"sign-in callback refused: {why}")
             # Not the sign-in this browser started last: a form left open from
             # before, a sign-in begun again in another tab, a restart of this
             # server. The issuer usually still has the user signed in, so

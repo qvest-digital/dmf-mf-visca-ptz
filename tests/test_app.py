@@ -7,6 +7,8 @@ import unittest
 from unittest import mock
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera unless a test asks for them
 app.store.path = None  # the tests keep no settings file
 
 
@@ -376,6 +378,7 @@ class CommandLog(unittest.TestCase):
         self.ptz.zoom('stop', 0)
         self.assertTrue(app.command_log[-1].split(' ', 1)[1].startswith('manual 81 01 04 07 00 ff'))
 
+    @mock.patch.object(app, 'PACKET_GAP', 0)   # that many packets would otherwise take minutes
     def test_the_log_keeps_only_the_newest_lines(self):
         for _ in range(app.LOG_LINES + 5):
             self.ptz.zoom('stop', 0)

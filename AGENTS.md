@@ -14,7 +14,8 @@ store.py` and `templates/` only.
 - `follow.py` is pure: no Flask, no camera, no sockets of its own. `Settings`
   (bounds in `FIELDS`, `update()` validates everything before changing
   anything), `Tracker` (`observe()` takes detections, `step(now)` returns
-  `(Drive, state, wait)`), `Axis` (per-axis hysteresis), `parse_detection` and
+  `(Drive, state, wait)`), `ByPosition` and `ByTime` (the two ways to move the
+  camera), `parse_detection` and
   `read_events` (SSE parsing), `stream_events` (reconnecting reader, takes
   `get` so tests inject their own).
 - `app.py` holds all I/O. `ViscaController` writes to serial, TCP or Sony UDP.
@@ -41,42 +42,64 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
    reader's callbacks are dropped.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
-3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
-   passed, and starts a pulse, whose stop a background task sends (`_pulse`),
-   skipping the refresh while one runs. Zoom is refreshed every 0.25 s while
-   moving. A zoom packet that goes out in the same tick as a pan/tilt packet
-   waits `ZOOM_GAP` behind it. A send that reaches nobody raises `OSError`
-   and `disable()`s following.
+3. `Follower.goes_by_position` picks the way: by position when the camera is a
+   Sony over UDP that has reported one on this link, by time otherwise
+   (`VISCA_FEEDBACK=0` tries that on a camera that does report). A change halts
+   the camera and forgets the moves.
+   `_send_to` sends positions, `_send` nudges. A send that reaches nobody
+   raises `OSError` and `disable()`s following.
+
+`ByPosition` learns nothing. `ln_magnification` turns the zoom position into the
+magnification (`LENS`, Sony's table for the 30x lens, then digital zoom), and
+the picture's shorter side spans `COUNTS_PER_SIDE / magnification` counts, for
+pan and tilt alike. `_aim` adds the face's place in the picture to the position
+the picture was taken at (`trail`, `PICTURE_LAG` ago) and subtracts where the
+shot wants it at the magnification after the zoom. Every move and its errors go
+to the pod log ("go:"), which is where to read whether the constants fit.
+
+`ByTime` nudges one thing at a time, a zoom out first, a zoom in last, and
+judges the picture `NUDGE_SETTLE` after the stop. `rate` is how far one unit of
+speed moves the picture per second, per axis, changed by at most `RATE_STEP` per
+nudge. A background task (`_end_nudge`) sends the stop, which `halt()` cancels.
 
 Decisions that look odd and are deliberate:
 
-- Pan and tilt are timed pulses (`Pulser`), not a move that waits for the
-  picture to say stop: the picture shows a move and its stop about 0.25 s late
-  and the slowest speed 1 already moves it faster than a dead zone is wide, so
-  a move stopped on the picture goes past the goal every time. The distance
-  starts a pulse once it has stayed above the dead zone for `delay`; the pulse
-  covers `PULSE_GAIN` of it at the measured rate (`RATE_PRIOR` until measured),
-  `Follower._pulse` starts it and a background task (`_end_pulse`) sends the
-  stop after the time, which `halt()` cancels, and nothing is
-  judged for `SETTLE` after it, nor while the picture still moves (`STILL`
-  over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
-  the picture went (`Pulser.learn`), per axis, one measurement moving it by at
-  most `RATE_STEP`. A pulse during which the zoom runs or the ids of the
-  followed faces change teaches nothing, as the picture then moves for other reasons. Every
-  pulse and every rate learned goes to the pod log (logger `follow`). A higher speed is used only while the pulse stays at least
-  `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
+- No stop and no repeat is sent for pan and tilt while going by position: the
+  camera ends such a move itself, and either would cut it short. A face lost does not stop it.
+- A scale learned from the picture is not used by position: a person who moves
+  during a move is taken for the camera, and a scale gone wrong makes steps too
+  small to correct it.
+- `COUNTS_PER_SIDE` depends on the zoom alone. Counts per face height would
+  depend on how far away and how big the person is as well.
+- The zoom is not sent to a position: VISCA zoom direct has no speed and jumps.
+  It runs at a speed (`ByPosition.zoom`) until the reported position is there,
+  slower at the end, and is told again every `ZOOM_REFRESH`, stops included, as
+  a lost stop would leave it running.
+- The speeds of a move are chosen for all three to end together, from `PAN_RATE`
+  and `ZOOM_RATE`. Pan and tilt must not be there before a zoom out, as the place
+  they go to is in the picture only after it; where their lowest speed is too
+  fast for that they start later (`_release`). A zoom in that takes less time
+  than they do starts later (`zoom_held`).
+- The target follows the picture during a move: the zoom's on every step, which
+  costs no command, that of pan and tilt once `REAIM` of the dead zone off. A
+  model error is gone by the end that way instead of being corrected after the
+  camera has stopped, which looks like a hiccup. A zoom under way never
+  turns around, and one only begins during a move when the size is off by
+  `REZOOM`, as a turning head would make it start and stop all the time.
+- `ZOOM_MAX` is the end of digital zoom. A camera with that off ends sooner,
+  which two zooms in a row that do not begin tell; one may be a lost packet.
+- By time, nothing waits for the picture to say stop: it shows a move and its
+  stop late, and near the tele end a zoom stopped that way swung around the
+  goal for ever.
+- A Sony packet waits until `PACKET_GAP` after the one before (in `_send_raw`),
+  and the stop of a nudge is sent twice (`STOP_AGAIN`): a stop that followed
+  another packet closer than that did not take effect. Between nudges the
+  camera is told to stand still every `REFRESH`.
 - The distance is measured in shorter sides of the frame
   (`Detection.aspect`), so the dead zone is a circle in pixels for any frame
-  shape. An axis within `AXIS_SHARE` of the radius is not pulsed while the
-  other one closes in.
-- Zoom is the continuous kind: `Axis` starts a move after `delay` and stops
-  inside half the tolerance, early by `closing rate * lag` (`LAG` plus
-  detector latency), never above `STOP_BELOW` of the tolerance. Its tolerance
-  is the dead zone setting, on ln of the size ratio.
-- No face, or a detection older than `STALE` (1 s), resets all axes and drives
-  nothing.
-- `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in
-  motion is stopped, once; the camera's zoom is otherwise left alone.
+  shape. The same setting is the tolerance of the zoom, on ln of the size ratio.
+- No face, or a detection older than `STALE` (1 s), starts nothing new.
+- `max_zoom` -1 means zoom off: the camera's zoom is left alone.
 - Following is never persisted and starts off. Everything else (`manual`,
   `connection`, `camera`, `follow` settings, stream url and key) goes through
   `persist()` into `SETTINGS_FILE`; the file holds the stream key.
@@ -93,8 +116,18 @@ Decisions that look odd and are deliberate:
 a 32-bit sequence number, then the VISCA bytes. `connect_sony_udp` sets the
 sequence to 0 and sends a control RESET (`02 00 00 01 00 00 00 00 01`), after
 which the camera expects numbers from 1. Serial and TCP send bare VISCA and run
-`init_camera` on connect. Nothing reads the camera's replies. Pan and tilt
-speeds are 1 to 24 and 1 to 20.
+`init_camera` on connect. Pan and tilt speeds are 1 to 24 and 1 to 20.
+
+Sony UDP is the one link that reads replies. The socket is bound to 52381 and
+not connected: the camera answers from its port 65000 to port 52381 of the
+sender's address, and a connected socket would drop that. `_read_replies`
+parses position answers into `ptz.position` (pan and tilt signed 16 bit,
+zoom), `_poll_position` asks for them every `POLL_EVERY` as payload type
+`0110` inquiries that are not in the command log, and every `PUNCH_EVERY` sends
+a datagram from 52381 to the camera's port 65000, so that NAT tracking takes
+the answers for replies to it. Whether they arrive is logged once: "the camera
+answers" or "the camera does not answer". `VISCA_FEEDBACK=0` turns the asking
+and listening off.
 
 ## Access control
 
@@ -118,8 +151,8 @@ From the repository root, in a venv with `pip install -r requirements.txt`:
 python -m unittest discover -s tests
 ```
 
-`test_follow.py` is pure; `test_app.py` and `test_app_follow.py` use a local UDP
-socket as the camera; `test_auth.py` starts `tests/issuer.py`, a fake OIDC
+`test_follow.py` is pure; `test_app.py`, `test_app_follow.py` and
+`test_feedback.py` use a local UDP socket as the camera; `test_auth.py` starts `tests/issuer.py`, a fake OIDC
 provider, as a subprocess and talks to it over localhost. Sandboxes that block
 local sockets or binding fail those, not the pure ones. A test must fail
 without the change it covers.
@@ -149,8 +182,7 @@ carry a comment saying what they mean.
 
 ## What was sent to the camera
 
-The camera does not answer VISCA-over-IP traffic, so the only record of a
-command is the app's own log: the last 10000 commands sent, newest last, each
+The app's own log is the record of what was sent: the last 25000 commands sent, newest last, each
 with a UTC time to the millisecond, its origin (`auto` for what the follower
 sent, `manual` for everything else), the sequence number and the hex bytes. The
 origin is `ptz.origin`, set by `ptz.sent_by('auto')` around the follower's
