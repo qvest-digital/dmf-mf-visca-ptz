@@ -85,6 +85,10 @@ START = 1.0
 # share of the dead zone off, and at most once in REAIM_EVERY seconds.
 REAIM = 0.75
 REAIM_EVERY = 1.0
+# A zoom begins during a move only for a size this far off, in ln: a head that
+# turns changes its size a little all the time, and a zoom that answers to that
+# while the camera follows a walking person never comes to rest.
+REZOOM = 0.15
 # The least a zoom in step enlarges the picture by, room or not: a face that
 # is on its mark near an edge still has to be zoomed in on.
 MIN_ZOOM_FACTOR = 1.05
@@ -452,8 +456,11 @@ class ByPosition:
         self.limit = 1 if wrong and view.size > 0 and position['zoom'] >= self.top - ZOOM_ARRIVED else \
             -1 if wrong and view.size < 0 and position['zoom'] <= ZOOM_ARRIVED else 0
         if self.target is not None:
-            if wrong and not self.limit and 'zoom' not in self.going:
-                self.zoom_way = 1 if view.size > 0 else -1
+            # What is left to zoom from where the camera is now.
+            rest = view.size + ln_magnification(seen['zoom']) - ln_magnification(position['zoom'])
+            rezoom = abs(rest) > max(REZOOM, tolerance) and s.max_zoom >= 0 and not self.limit
+            if rezoom and 'zoom' not in self.going:
+                self.zoom_way = 1 if rest > 0 else -1
             zooming = self.zoom_way != 0
             aim = self._aim(view, seen, zooming)
             after = ln_magnification(aim['zoom'])
@@ -462,7 +469,7 @@ class ByPosition:
                 # as near as the picture can tell by the time it gets there.
                 self.target['zoom'] = aim['zoom']
                 left = (after - ln_magnification(position['zoom'])) * self.zoom_way
-                if 'zoom' not in self.going and left > REAIM * tolerance:
+                if rezoom and 'zoom' not in self.going and left > REAIM * tolerance:
                     self.going['zoom'] = self.zoom_way
             off = math.hypot(aim['pan'] - self.target['pan'], aim['tilt'] - self.target['tilt'])
             if now - self.sent >= REAIM_EVERY and off > REAIM * tolerance * COUNTS_PER_SIDE / math.exp(after):

@@ -735,6 +735,17 @@ class ByPosition(unittest.TestCase):
         self.assertLess(abs(studio.off()[1]), 0.06)
         self.assertEqual(studio.tracker.by_position.top, follow.ZOOM_MAX)
 
+    def test_a_head_that_turns_does_not_make_the_zoom_restless_during_a_chase(self):
+        height = 0.25 / math.exp(follow.ln_magnification(3000))
+        studio, zooming = Studio(height=height, zoom=3000, max_pan=1).run(5), 0
+        studio.walk = (60.0, 0.0)
+        studio.run(2)
+        for tenth in range(200):
+            studio.height = height * (1 + 0.09 * math.sin(tenth / 8))
+            zooming += studio.run(0.1).zooming != (0, 0)
+        self.assertEqual(studio.state, 'moving')
+        self.assertEqual(zooming, 0)
+
     def test_the_size_is_kept_while_the_camera_chases_a_walking_face(self):
         studio = Studio(height=0.25 / math.exp(follow.ln_magnification(3000)), zoom=3000, max_pan=1).run(5)
         studio.walk = (60.0, 0.0)

@@ -83,7 +83,8 @@ Decisions that look odd and are deliberate:
   costs no command, that of pan and tilt once `REAIM` of the dead zone off. A
   model error is gone by the end that way instead of being corrected after the
   camera has stopped, which looks like a hiccup. A zoom under way never
-  turns around.
+  turns around, and one only begins during a move when the size is off by
+  `REZOOM`, as a turning head would make it start and stop all the time.
 - `ZOOM_MAX` is the end of digital zoom. A camera with that off ends sooner,
   which two zooms in a row that do not begin tell; one may be a lost packet.
 - By time, nothing waits for the picture to say stop: it shows a move and its
