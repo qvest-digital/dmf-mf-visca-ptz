@@ -121,11 +121,10 @@ class Settings:
     them and raises ValueError, changing nothing, when one is not allowed."""
 
     FIELDS = {
-        # The slowest the camera goes by default: it is not meant to move
-        # while it is live, so more speed is a deliberate choice.
-        'max_pan':        (int, 1, 24, 1),
-        'max_tilt':       (int, 1, 20, 1),
-        'max_zoom':       (int, -1, 7, 1),  # -1: zoom off
+        # Calm by default, but quick enough to stay with a person who walks.
+        'max_pan':        (int, 1, 24, 5),
+        'max_tilt':       (int, 1, 20, 4),
+        'max_zoom':       (int, -1, 7, 2),  # -1: zoom off
         'delay':          (float, 0.0, 10.0, 1.0),
         'dead_zone':      (float, 1.0, 30.0, 5.0),
         'min_confidence': (float, 0.1, 1.0, 0.6),
@@ -134,7 +133,6 @@ class Settings:
     def __init__(self):
         self.mode = 'biggest'
         self.shot = 'waist_shot'
-        self.use_position = True   # go by the position the camera reports, where it does
         for name, (_, _, _, default) in self.FIELDS.items():
             setattr(self, name, default)
 
@@ -148,10 +146,6 @@ class Settings:
             if data['shot'] not in SHOTS:
                 raise ValueError(f"shot must be one of {', '.join(SHOTS)}")
             changes['shot'] = data['shot']
-        if 'use_position' in data:
-            if not isinstance(data['use_position'], bool):
-                raise ValueError("use_position must be true or false")
-            changes['use_position'] = data['use_position']
         for name, (kind, low, high, _) in self.FIELDS.items():
             if name not in data:
                 continue
@@ -169,7 +163,7 @@ class Settings:
             setattr(self, name, value)
 
     def as_dict(self):
-        out = {'mode': self.mode, 'shot': self.shot, 'use_position': self.use_position}
+        out = {'mode': self.mode, 'shot': self.shot}
         out.update({name: getattr(self, name) for name in self.FIELDS})
         return out
 

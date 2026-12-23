@@ -31,13 +31,13 @@ def settled(shot='waist_shot'):
 class SettingsTest(unittest.TestCase):
     def test_defaults_are_the_slowest_the_camera_goes(self):
         s = Settings()
-        self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (1, 1, 1))
+        self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (5, 4, 2))
 
     def test_a_value_out_of_bounds_changes_nothing(self):
         s = Settings()
         with self.assertRaises(ValueError):
-            s.update({'max_pan': 5, 'max_tilt': 99})
-        self.assertEqual(s.max_pan, 1)
+            s.update({'max_pan': 7, 'max_tilt': 99})
+        self.assertEqual(s.max_pan, 5)
 
     def test_a_shot_of_the_former_table_is_refused_so_a_saved_one_cannot_change_its_framing_silently(self):
         for former in ('extreme_close_up', 'close_up', 'medium_close_up', 'medium', 'medium_long',

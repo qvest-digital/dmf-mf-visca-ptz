@@ -206,15 +206,18 @@ class FollowingTheCamera(unittest.TestCase):
         self.f.stream_on = True
         self.assertTrue(self.f.news())
 
-    def test_the_position_can_be_ignored_and_the_change_halts_the_camera(self):
-        self.go(0.0, 0.5, 1.2)
-        self.packets()
-        self.f.settings.update({'use_position': False})
-        self.go(2.0)
-        self.assertTrue(self.f.snapshot()['lacks_position'])
-        self.assertIn(bytes.fromhex('8101 0601 0000 0303 ff'), self.packets())
-        self.go(3.2)
+    def test_a_camera_that_begins_to_report_its_position_is_halted_and_goes_by_it(self):
+        for now in (0.0, 0.5, 1.2):
+            self.see(0.9, now)
+            self.f.tick(now)
         self.assertIn('pan', self.f.drive.nudge)
+        self.packets()
+        self.go(1.3)
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+        self.assertIsNone(self.f.nudge)
+        self.assertIn(bytes.fromhex('8101 0601 0000 0303 ff'), self.packets())
+        self.go(1.4, 2.5)
+        self.assertIsNotNone(self.f.tracker.by_position.target)
 
     def moves(self):
         return [p[4:8] for p in self.packets() if p[1:4] == bytes.fromhex('01 06 01')]

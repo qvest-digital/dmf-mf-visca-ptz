@@ -671,7 +671,7 @@ class Follower:
         self.loop_running = False
 
     def load(self, data):
-        keep = set(follow.Settings.FIELDS) | {'mode', 'shot', 'use_position'}
+        keep = set(follow.Settings.FIELDS) | {'mode', 'shot'}
         try:
             self.settings.update({k: v for k, v in data.items() if k in keep})
         except ValueError as e:
@@ -793,7 +793,7 @@ class Follower:
         """True when the camera is sent to positions, which takes one that has
         said where it is on this link: a Sony camera over UDP. Any other is
         driven by time."""
-        return self.settings.use_position and FEEDBACK and ptz.connection_type == 'sony_udp' \
+        return FEEDBACK and ptz.connection_type == 'sony_udp' \
             and None not in ptz.position.values()
 
     def lacks_position(self):

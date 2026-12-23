@@ -43,8 +43,9 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
 3. `Follower.goes_by_position` picks the way: by position when the camera is a
-   Sony over UDP that has reported one on this link and `use_position` is on,
-   by time otherwise. A change halts the camera and forgets the moves.
+   Sony over UDP that has reported one on this link, by time otherwise
+   (`VISCA_FEEDBACK=0` tries that on a camera that does report). A change halts
+   the camera and forgets the moves.
    `_send_to` sends positions, `_send` nudges. A send that reaches nobody
    raises `OSError` and `disable()`s following.
 

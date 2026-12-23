@@ -777,9 +777,6 @@
             <select id="auto-mode" onchange="followSetting('mode', this.value)"></select>
             <select id="auto-shot" onchange="followSetting('shot', this.value)"></select>
         </div>
-        <div class="auto-row">
-            <label class="check"><input type="checkbox" id="auto-use_position" onchange="followSetting('use_position', this.checked)"> Use the position the camera reports</label>
-        </div>
         <div class="auto-sliders">
             <div>
                 <div class="slider-group">
@@ -1377,7 +1374,6 @@
                 if (document.activeElement !== el) el.value = set[name];
                 followLabel(el);
             }
-            document.getElementById('auto-use_position').checked = set.use_position;
             document.getElementById('auto-hint').hidden = !follow.lacks_position;
             const url = document.getElementById('auto-url');
             url.disabled = follow.locked || st.on;

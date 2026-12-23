@@ -155,11 +155,10 @@ and Stop (or gamepad A) ends it.
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
-  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used. Zoom -1 is off. By position, the speeds are chosen so that pan, tilt and zoom end together
+  Max pan / tilt / zoom  5 / 4 / 2    Highest VISCA speed used. Zoom -1 is off. By position, the speeds are chosen so that pan, tilt and zoom end together
   Wait before moving     1 s          An error has to last this long before the camera starts
   Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone
   Minimum confidence     0.6          Faces below it are ignored
-  Use the position       on           Go by the position the camera reports, where it does; off, every camera is followed by time
 
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
