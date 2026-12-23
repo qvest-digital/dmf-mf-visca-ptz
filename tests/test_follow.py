@@ -661,7 +661,13 @@ class ByPosition(unittest.TestCase):
             move._check_top(here)
         self.assertEqual(move.top, follow.ZOOM_MAX)
         move.going = {'zoom': 1}
-        move._check_top(here), move._check_top(here)
+        move._check_top(here)
+        move.going = {}
+        move._check_top(dict(here, zoom=5200))   # one that arrived in between
+        move.going = {'zoom': 1}
+        move._check_top(here)
+        self.assertEqual(move.top, follow.ZOOM_MAX)
+        move._check_top(here)
         self.assertEqual(move.top, 5000)
 
     def test_the_zoom_runs_at_one_speed_and_only_slows_down_at_the_end(self):

@@ -823,10 +823,14 @@ class Follower:
             self.halt()
             self.tracker.reset_moves()
             self.by_position = by_position
+        if self.nudge is not None and (self.stream_state != 'connected'
+                                       or 'zoom' in self.nudge and self.settings.max_zoom < 0):
+            # The next nudge would replace its stop, and a zoom switched off
+            # is not to run on.
+            self.halt()
+            self.tracker.reset_moves()
         if self.stream_state != 'connected':
             drive, state, wait = follow.Drive(), 'no_stream', None
-            if self.nudge is not None:
-                self.halt()              # the next nudge would replace its stop
             self.tracker.reset_moves()   # or a zoom stopped now would go on later
         else:
             drive, state, wait = self.tracker.step(now, self.position() if by_position else None, by_position)
@@ -898,7 +902,7 @@ class Follower:
         goes on, a Stop is not kept waiting, and the lock is held only around
         camera writes. Called with the lock held."""
         self._run(nudge, 0.0)
-        token = self.nudge = object()
+        token = self.nudge = dict(nudge)   # told apart by identity
         socketio.start_background_task(self._end_nudge, token, nudge)
 
     def _run(self, nudge, spent):

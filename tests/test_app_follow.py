@@ -240,6 +240,16 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertIsNone(self.f.nudge)
         self.assertIn(bytes.fromhex('8101 0407 00 ff'), self.packets())
 
+    def test_switching_zoom_off_ends_a_zoom_under_way_and_leaves_a_pan_alone(self):
+        for axis, ends in (('zoom', True), ('pan', False)):
+            self.f.settings.update({'max_zoom': 2})
+            self.f._send(follow.Drive(nudge={axis: (1, 2, 3.0)}), 0.0)
+            self.f.settings.update({'max_zoom': -1})
+            self.packets()
+            self.f.tick(0.1)
+            self.assertEqual(self.f.nudge is None, ends)
+            self.assertEqual(bytes.fromhex('8101 0407 00 ff') in self.packets(), ends)
+
     def test_a_lost_face_stops_the_camera_at_once_not_at_the_next_refresh(self):
         self.f.state, self.f.held_at = 'moving', 0.5
         self.f.tick(0.6)   # no face in the tracker

@@ -416,11 +416,11 @@ class ByPosition:
     def _check_top(self, position):
         """A camera whose digital zoom is off ends sooner than ZOOM_MAX: two
         zooms in a row that do not begin say so, as one may be a lost packet."""
-        if self.going.get('zoom') != 1 or self.target['zoom'] <= self.start['zoom'] + ZOOM_ARRIVED:
-            return      # not zooming in, so its end is not what stopped it
         if position['zoom'] - self.start['zoom'] > ZOOM_ARRIVED:
             self.stuck = 0
             return
+        if self.going.get('zoom') != 1 or self.target['zoom'] <= self.start['zoom'] + ZOOM_ARRIVED:
+            return      # not zooming in, so its end is not what stopped it
         self.stuck += 1
         if self.stuck >= 2:
             self.top = position['zoom']
