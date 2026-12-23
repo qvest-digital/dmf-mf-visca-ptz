@@ -138,7 +138,10 @@ redirects to login, `viewer` answers 401, `operator` also requires a
 same-origin request (403) and the operator role (403). Socket events check
 `socket_operator()`. `/healthz` and `/auth/*` need no session; `/api/log` also
 accepts a loopback peer. Every new write endpoint or socket event takes
-`operator`.
+`operator`. The page is fed over the socket alone, so it sends `keepalive` every
+4 minutes; the check renews the session and keeps the issuer's idle time from
+ending a page that is only watched. `keepalive` takes no role, as a viewer's
+session needs it too.
 
 ## Tests
 

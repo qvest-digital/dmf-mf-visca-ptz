@@ -1037,6 +1037,17 @@ def socket_operator():
     return True
 
 
+@socketio.on('keepalive')
+def handle_keepalive():
+    """The open page's sign of life. The page is fed over the socket alone, so
+    without this nothing asks for the login while it is only watched, the
+    issuer's idle time runs out and the next click is a sign-in. Checking the
+    session renews it once its ID token has run out."""
+    if auth is not None and auth.current() is None:
+        emit('auth_required')
+        disconnect()
+
+
 @app.route('/')
 @page
 def index():

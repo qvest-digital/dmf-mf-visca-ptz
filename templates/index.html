@@ -970,6 +970,11 @@
         socket.on('connect_error', (err) => { if (err.message === 'unauthorized') location.reload(); });
         socket.on('auth_required', () => location.reload());
 
+        // The page is fed over the socket, so the app sees no request while it
+        // is only watched; this keeps the sign-in from running out meanwhile.
+        const KEEPALIVE_MS = 4 * 60 * 1000;
+        setInterval(() => { if (socket.connected) socket.emit('keepalive'); }, KEEPALIVE_MS);
+
         socket.on('connection_status', (data) => {
             const el = document.getElementById('status-msg');
             el.innerText = data.msg;
