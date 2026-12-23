@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.6...v1.0.0) (2026-12-23)
+
+
+### Miscellaneous
+
+* release 1.0.0 and leave the release candidates ([#25](https://github.com/qvest-digital/dmf-mf-visca-ptz/issues/25)) ([54fb03f](https://github.com/qvest-digital/dmf-mf-visca-ptz/commit/54fb03fdb68080eeaa7d9d9fe1087b4fbb70dbe3))
+
 ## [1.0.0-rc.6](https://github.com/qvest-digital/dmf-mf-visca-ptz/compare/v1.0.0-rc.5...v1.0.0-rc.6) (2026-12-23)
 
 
