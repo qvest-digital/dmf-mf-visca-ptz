@@ -62,7 +62,7 @@ def from_percent(percent, top):
 
 # The last commands sent to the camera, newest last, kept in memory only:
 # what was sent when is what explains a camera that did not move.
-LOG_LINES = 10000
+LOG_LINES = 25000
 # Seconds between two packets to a Sony camera. A stop that follows another
 # packet closer than this has been seen not to take effect: the camera went on
 # moving until the next stop, a second later, and the face left the picture.

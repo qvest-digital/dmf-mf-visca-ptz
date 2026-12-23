@@ -167,7 +167,7 @@ carry a comment saying what they mean.
 
 ## What was sent to the camera
 
-The app's own log is the record of what was sent: the last 10000 commands sent, newest last, each
+The app's own log is the record of what was sent: the last 25000 commands sent, newest last, each
 with a UTC time to the millisecond, its origin (`auto` for what the follower
 sent, `manual` for everything else), the sequence number and the hex bytes. The
 origin is `ptz.origin`, set by `ptz.sent_by('auto')` around the follower's
