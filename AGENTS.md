@@ -166,9 +166,8 @@ without the change it covers.
   is tagged with the short commit SHA on every push, `latest` on `main`, and
   the version when a GitHub release is published.
 - `release-please.yml` runs on `main`. `release-please-config.json` uses
-  release type `simple` with prereleases (`rc`), tags `vX.Y.Z-rc.N`, and keeps
-  `docs` and `test` out of the changelog. Merging its release PR publishes the
-  release; never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand.
+  release type `simple`, tags `vX.Y.Z`, and keeps `docs` and `test` out of the
+  changelog. Merging its release PR publishes the release; never edit `CHANGELOG.md` or `.release-please-manifest.json` by hand.
 - The Dockerfile runs as UID 65532 and keeps the settings file in `/data`.
 
 ## Conventions
