@@ -29,7 +29,7 @@ def settled(shot='waist_shot'):
 
 
 class SettingsTest(unittest.TestCase):
-    def test_defaults_are_the_slowest_the_camera_goes(self):
+    def test_defaults_are_calm_but_stay_with_a_walking_person(self):
         s = Settings()
         self.assertEqual((s.max_pan, s.max_tilt, s.max_zoom), (5, 4, 2))
 
@@ -652,6 +652,17 @@ class ByPosition(unittest.TestCase):
         studio.run(1.5)
         studio.ZOOM_SPEED = Studio.ZOOM_SPEED
         self.framed(studio.run(40))
+
+    def test_a_move_that_ends_without_a_zoom_under_way_says_nothing_about_its_end(self):
+        # A size that varies raises the target of a zoom that is over.
+        move, here = follow.ByPosition(), {'pan': 0, 'tilt': 0, 'zoom': 5000}
+        move.start, move.target = here, dict(here, zoom=5200)
+        for _ in range(3):
+            move._check_top(here)
+        self.assertEqual(move.top, follow.ZOOM_MAX)
+        move.going = {'zoom': 1}
+        move._check_top(here), move._check_top(here)
+        self.assertEqual(move.top, 5000)
 
     def test_the_zoom_runs_at_one_speed_and_only_slows_down_at_the_end(self):
         studio, speeds = Studio(pan=100, height=0.05, zoom=11000, shot='knee_shot', max_pan=2), []

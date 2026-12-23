@@ -232,6 +232,14 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertEqual(self.moves(), [bytes.fromhex('02 01 02 01'), bytes.fromhex('02 01 02 03'),
                                         bytes.fromhex('02 01 03 03'), bytes.fromhex('02 01 03 03')])
 
+    def test_a_stream_that_fails_ends_the_nudge_under_way(self):
+        self.f._send(follow.Drive(nudge={'zoom': (1, 2, 3.0)}), 0.0)
+        self.packets()
+        self.f.stream_state = 'error'
+        self.f.tick(0.1)
+        self.assertIsNone(self.f.nudge)
+        self.assertIn(bytes.fromhex('8101 0407 00 ff'), self.packets())
+
     def test_a_lost_face_stops_the_camera_at_once_not_at_the_next_refresh(self):
         self.f.state, self.f.held_at = 'moving', 0.5
         self.f.tick(0.6)   # no face in the tracker

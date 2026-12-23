@@ -151,8 +151,8 @@ From the repository root, in a venv with `pip install -r requirements.txt`:
 python -m unittest discover -s tests
 ```
 
-`test_follow.py` is pure; `test_app.py` and `test_app_follow.py` use a local UDP
-socket as the camera; `test_auth.py` starts `tests/issuer.py`, a fake OIDC
+`test_follow.py` is pure; `test_app.py`, `test_app_follow.py` and
+`test_feedback.py` use a local UDP socket as the camera; `test_auth.py` starts `tests/issuer.py`, a fake OIDC
 provider, as a subprocess and talks to it over localhost. Sandboxes that block
 local sockets or binding fail those, not the pure ones. A test must fail
 without the change it covers.

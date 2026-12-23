@@ -121,11 +121,35 @@ class Link(unittest.TestCase):
             self.wait_for(lambda: self.ptz.replies)
         self.assertIn('the camera answers', logged.output[0])
 
+    def test_nothing_is_asked_while_a_nudge_is_timed(self):
+        self.camera.recvfrom(64)
+        with mock.patch.object(app.follower, 'nudge', object()):
+            app.socketio.sleep(0.2)       # what was under way arrives
+            self.camera.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                while True:
+                    self.camera.recvfrom(64)
+            app.socketio.sleep(0.2)
+            with self.assertRaises(BlockingIOError):
+                self.camera.recvfrom(64)
+        app.socketio.sleep(0.2)
+        self.camera.recvfrom(64)          # and asked again after it
+
     def test_closing_the_link_ends_the_reading_and_the_asking(self):
-        link, self.ptz.sock = self.ptz.sock, None
-        link.close()
-        app.socketio.sleep(0.1)   # a task that went on would raise on the closed socket
-        self.assertEqual(self.ptz.replies, 0)
+        running, start = [], app.socketio.start_background_task
+
+        def run(task, *args):
+            running.append(task.__name__)
+            task(*args)
+            running.remove(task.__name__)
+
+        with mock.patch.object(app.socketio, 'start_background_task', side_effect=lambda *a: start(run, *a)):
+            self.ptz.connect_sony_udp('127.0.0.1', self.camera.getsockname()[1], 0)
+        app.socketio.sleep(0.1)
+        self.assertEqual(sorted(running), ['_poll_position', '_read_replies'])
+        self.close()
+        self.wait_for(lambda: not running, 2.0)
+        self.assertEqual(running, [])
 
 
 if __name__ == '__main__':

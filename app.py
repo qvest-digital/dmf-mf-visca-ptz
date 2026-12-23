@@ -245,8 +245,7 @@ class ViscaController:
             if self.sock: self.sock.close()
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             # The camera answers on UDP 52381 whatever the sender's source
-            # port. Nothing here reads the answers; binding there keeps them
-            # from being refused with ICMP where they do arrive.
+            # port, which is why this one is bound there.
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind(('0.0.0.0', int(local_port)))
             # Not connected: a connected socket takes datagrams only from the
@@ -269,9 +268,12 @@ class ViscaController:
     def _read_replies(self, sock):
         """Takes in what the camera sends back, from whichever port, until
         this socket is closed or replaced."""
+        sock.settimeout(1.0)   # closing it does not wake a read that waits
         while self.sock is sock and sock.fileno() >= 0:
             try:
                 data, source = sock.recvfrom(2048)
+            except socket.timeout:
+                continue
             except (OSError, EOFError):
                 return
             if source[0] != self.peer[0]:
@@ -310,7 +312,9 @@ class ViscaController:
             warned = silent
             try:
                 with lock:
-                    if self.sock is sock and self.connection_type == 'sony_udp':
+                    # A nudge is timed, and the gap after an inquiry would
+                    # delay its stop.
+                    if self.sock is sock and self.connection_type == 'sony_udp' and follower.nudge is None:
                         self._send_raw(b'\x81\x09\x06\x12\xff', kind=b'\x01\x10', logged=False)
                         self._send_raw(b'\x81\x09\x04\x47\xff', kind=b'\x01\x10', logged=False)
             except OSError:
@@ -821,6 +825,8 @@ class Follower:
             self.by_position = by_position
         if self.stream_state != 'connected':
             drive, state, wait = follow.Drive(), 'no_stream', None
+            if self.nudge is not None:
+                self.halt()              # the next nudge would replace its stop
             self.tracker.reset_moves()   # or a zoom stopped now would go on later
         else:
             drive, state, wait = self.tracker.step(now, self.position() if by_position else None, by_position)
