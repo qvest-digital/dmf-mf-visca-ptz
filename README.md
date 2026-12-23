@@ -155,39 +155,32 @@ and Stop (or gamepad A) ends it.
   ---------------------- ------------ ---------------------------------------------
   Follow                 biggest      `biggest` face, or `all` faces kept in frame
   Shot size              waist_shot   Field size from head shot to long shot, as the height of a face in the picture; each shot also fixes the eye line and the horizontal position of the face
-  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used; pan and tilt are timed pulses, whose speed eases down towards the target and stays low enough for a pulse of at least 0.15 s
-  Wait before moving     1 s          An error has to last this long before the camera starts; not while another axis is already moving
+  Max pan / tilt / zoom  1 / 1 / 1    Highest VISCA speed used. By position, pan and tilt use the speeds that make both end together and the zoom only knows on and off (-1)
+  Wait before moving     1 s          An error has to last this long before the camera starts
   Dead zone              5 %          Circle around the goal, as a share of the picture's shorter side, in which the position is left alone, and the same share of the face size within which the zoom is left alone
   Minimum confidence     0.6          Faces below it are ignored
+  Use the position       on           Go by the position the camera reports, where it does; off, every camera is followed by time
 
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
 
-With a Sony camera over UDP that answers position inquiries (see the camera
-protocol notes below), pan and tilt go by position: the app sends an absolute
-move to where the picture says the face is, the camera ends the move itself,
-and the picture is judged again once the camera has stood still and the picture
-has caught up. How many position units a picture side spans is learned from the
-steps, direction of counting included; the first step is a small probe. Zoom
-goes the same way, to an absolute zoom position at the camera's own zoom speed,
-so the Max zoom setting only switches it on (-1 is off); it learns how much a
-count of zoom changes the face's height. A zoom in step is kept to the factor
-the face box has room for, at least 1.05, so a face on its mark still zooms. Without the camera's position nothing pans or tilts and
-the state reads "Camera position unknown". Otherwise pan and tilt move in timed
-pulses and zoom in a continuous move, as follows.
+The page says which of two ways the camera is moved.
 
-Pan and tilt move in timed pulses: the app sends the move, waits as long as
-the camera needs for the distance, sends the stop, and judges the picture again
-only once it has settled (at least 0.4 s, until it stands still, 1.5 s at most),
-as the picture shows a move and its stop late by a time that depends on the
-stream and the camera. How far the
-picture goes per speed unit and second is measured from each pulse, so the next
-one is sized to the camera and the zoom as they are. The first pulse assumes a
-fast camera and so falls short. While the zoom runs, the picture it moves is
-taken out of the measurement. A pulse that hardly moved the picture, as
-at the end of the camera's range, teaches nothing. Zoom keeps its continuous move with an early
-stop. A zoom in is held while the face would leave the picture, and goes on once
-pan and tilt have brought it back.
+**By position**, with a Sony camera over UDP that answers position inquiries
+(see the camera protocol notes below). The zoom position gives the
+magnification of the lens, and with it how many counts the picture spans, so
+one look at the picture gives the pan, tilt and zoom that put the face on its
+mark. The camera is sent to all three at once and ends the move itself. A zoom
+in goes only as far as the face box has room for, and the rest follows. While a
+long move runs it is aimed anew when the face has walked on. The lens is that
+of a Sony 30x camera (SRG-300H); one with another lens is better followed by
+time. A camera that stops answering is not moved, and the state reads
+"Camera position unknown".
+
+**By time**, with any other camera. It is nudged: pan and tilt, or the zoom, run
+for a moment, stop, and the picture is judged a second later. How long a nudge
+runs follows from how far the last ones moved the picture; the first ones are
+short.
 
 The camera holds still when no face is seen or the stream is down. The API is
 `GET` and `POST /api/follow`.

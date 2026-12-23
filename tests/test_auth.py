@@ -7,6 +7,8 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 import app
+
+app.FEEDBACK = False   # no inquiries to the fake camera
 app.store.path = None  # the tests keep no settings file
 import auth as signin
 

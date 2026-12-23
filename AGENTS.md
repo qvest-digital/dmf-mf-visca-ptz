@@ -14,7 +14,8 @@ store.py` and `templates/` only.
 - `follow.py` is pure: no Flask, no camera, no sockets of its own. `Settings`
   (bounds in `FIELDS`, `update()` validates everything before changing
   anything), `Tracker` (`observe()` takes detections, `step(now)` returns
-  `(Drive, state, wait)`), `Axis` (per-axis hysteresis), `parse_detection` and
+  `(Drive, state, wait)`), `ByPosition` and `ByTime` (the two ways to move the
+  camera), `parse_detection` and
   `read_events` (SSE parsing), `stream_events` (reconnecting reader, takes
   `get` so tests inject their own).
 - `app.py` holds all I/O. `ViscaController` writes to serial, TCP or Sony UDP.
@@ -41,85 +42,52 @@ Use `socketio.sleep` and `socketio.start_background_task`, not threads.
    reader's callbacks are dropped.
 2. `Follower._loop` ticks every 0.1 s: `Tracker.step` decides, `_send` sends,
    and every second tick a `follow_state` snapshot is emitted to all clients.
-3. `_send` sends pan/tilt only when the drive changed or `REFRESH` (1 s) has
-   passed, and starts a pulse, whose stop a background task sends (`_pulse`),
-   skipping the refresh while one runs. Zoom is refreshed every 0.25 s while
-   moving. A Sony packet waits until `PACKET_GAP` after the one before (in
-   `_send_raw`): a stop that followed another packet closer than that did not
-   take effect and the camera moved on until the next refresh, a second later,
-   which took the face out of the picture. The stop of a pulse is sent twice
-   (`STOP_AGAIN`), and a face lost has the camera stopped at once. A send that
-   reaches nobody raises `OSError` and `disable()`s following.
+3. `Follower.goes_by_position` picks the way: by position when the camera is a
+   Sony over UDP that has reported one on this link and `use_position` is on,
+   by time otherwise. A change halts the camera and forgets the moves.
+   `_send_to` sends positions, `_send` nudges. A send that reaches nobody
+   raises `OSError` and `disable()`s following.
 
-With a Sony camera over UDP whose position is read back (`Follower.closed_loop`),
-pan and tilt go by position (`Aimer`) and the pulse timing below is not used.
-A step goes to `position + error * k / face height`, where `k` is the counts
-a face's height spans, learned per axis, sign included, from what each step
-did to the picture; the first step is a probe of `PROBE_COUNTS`, doubled while
-too small to show. It is sent as an absolute move (`ViscaController.move_absolute`),
-which the camera ends itself, and judged once the position has arrived or
-stood still and `PICTURE_LAG` has passed. A stop must not be sent while a step
-runs (`Follower._send`). Without a position nothing pans or tilts and the
-state is `no_position`.
+`ByPosition` learns nothing. `ln_magnification` turns the zoom position into the
+magnification (`LENS`, Sony's table for the 30x lens, then digital zoom), and
+the picture's shorter side spans `COUNTS_PER_SIDE / magnification` counts, for
+pan and tilt alike. `_aim` adds the face's place in the picture to the position
+the picture was taken at (`trail`, `PICTURE_LAG` ago) and subtracts where the
+shot wants it at the magnification after the zoom. Every move and its errors go
+to the pod log ("go:"), which is where to read whether the constants fit.
 
-Zoom goes by position too (`Zoomer`): a step is an absolute zoom
-(`ViscaController.zoom_to`, VISCA zoom direct, which has no speed, so
-`max_zoom` only switches it on), learning `c`, the ln of the face's height one
-count changes it by, from each step, with `ZOOM_PROBE` as the first step. A zoom
-in step is limited to `EDGE_AHEAD` and to what the face box has room for
-(`room_for`), never below `MIN_ZOOM_FACTOR`: it is not held, as a face on its
-mark with only the zoom left has to zoom, and pan and tilt follow it in. The
-step log names the room. Zoom and pan/tilt steps run together: a pan or tilt step is sized for the
-picture as the zoom still on its way will leave it (`Aimer.plan`, `zoomed`), and
-is judged only once the zoom is done (`waiting`), as a zoom changes the picture
-a step learns its scale from. A step that has to learn a scale (`probing`) runs
-alone, a zoom out first when both would; a zoom out step is limited like a zoom
-in. No zoom command, stop included, is sent while a zoom
-step runs; the hold of a zoom in (`fits_after`) is for the timed pulses only.
+`ByTime` nudges one thing at a time, a zoom out first, a zoom in last, and
+judges the picture `NUDGE_SETTLE` after the stop. `rate` is how far one unit of
+speed moves the picture per second, per axis, changed by at most `RATE_STEP` per
+nudge. An axis that did not move starts over at `RATE_FIRST` when it turns around
+(`stuck`): the end of the range makes a camera look slow. A background task (`_end_nudge`) sends the stop, which `halt()` cancels.
 
 Decisions that look odd and are deliberate:
 
-- Pan and tilt are timed pulses (`Pulser`), not a move that waits for the
-  picture to say stop: the picture shows a move and its stop about 0.25 s late
-  and the slowest speed 1 already moves it faster than a dead zone is wide, so
-  a move stopped on the picture goes past the goal every time. The distance
-  starts a pulse once it has stayed above the dead zone for `delay`; the pulse
-  covers `PULSE_GAIN` of it at the measured rate (`RATE_PRIOR` until measured),
-  `Follower._pulse` starts it and a background task (`_end_pulse`) sends the
-  stop after the time, which `halt()` cancels, and nothing is
-  judged for `SETTLE` after it, nor while the picture still moves (`STILL`
-  over `STILL_FOR`), up to `SETTLE_MAX`. The rate per speed unit is learned from how far
-  the picture went (`Pulser.learn`), per axis, one measurement moving it by at
-  most `RATE_STEP`. A zoom scales the picture about its middle, so what it
-  alone would have moved is taken out of the pulse's distance (`zoomed_errors`,
-  from the smoothed ln face height, `Tracker.scale`); under `LEARN_MIN_MOVE`
-  of expected movement such a pulse teaches nothing, as the zoom's noise is
-  as big, and neither does one during which the ids of the followed faces
-  change. A pulse that moved the picture by less than `LEARN_MIN_SHARE` of
-  what it should teaches nothing either: a camera at the end of its range
-  looks like one that is slow, and the rate learned from it made every later
-  pulse the longest allowed (`MAX_PULSE`) and far too long once the camera
-  could move again. The rate is capped at `RATE_CEIL`; it is not scaled with
-  the zoom, as measured rates were the same at face heights of 0.25 and 0.44. Every pulse and every rate learned goes to the pod log (logger `follow`), and so does a face lost, once, with the box
-  it was last seen in: a coordinate below 0 or above 1 is the side it left by. A higher speed is used only while the pulse stays at least
-  `TARGET_PULSE` long, as the pulse is timed in the app's event loop.
+- No stop and no repeat is sent while going by position: the camera ends such a
+  move itself, and either would cut it short. A face lost does not stop it.
+- A scale learned from the picture is not used by position: a person who moves
+  during a move is taken for the camera, and a scale gone wrong makes steps too
+  small to correct it.
+- `COUNTS_PER_SIDE` depends on the zoom alone. Counts per face height would
+  depend on how far away and how big the person is as well.
+- Pan and tilt are never timed to arrive before the zoom (`ZOOM_RATE`): the place
+  they go to is in the picture only once a zoom out has got there. VISCA zoom
+  direct has no speed, so the zoom usually ends first.
+- `ZOOM_MAX` is the end of digital zoom. A camera with that off ends sooner,
+  which two zooms in a row that do not begin tell; one may be a lost packet.
+- By time, nothing waits for the picture to say stop: it shows a move and its
+  stop late, and near the tele end a zoom stopped that way swung around the
+  goal for ever.
+- A Sony packet waits until `PACKET_GAP` after the one before (in `_send_raw`),
+  and the stop of a nudge is sent twice (`STOP_AGAIN`): a stop that followed
+  another packet closer than that did not take effect. Between nudges the
+  camera is told to stand still every `REFRESH`.
 - The distance is measured in shorter sides of the frame
   (`Detection.aspect`), so the dead zone is a circle in pixels for any frame
-  shape. An axis within `AXIS_SHARE` of the radius is not pulsed while the
-  other one closes in.
-- Zoom is the continuous kind: `Axis` starts a move after `delay` and stops
-  inside half the tolerance, early by `closing rate * lag` (`LAG` plus
-  detector latency), never above `STOP_BELOW` of the tolerance. Its tolerance
-  is the dead zone setting, on ln of the size ratio.
-- A zoom in is held (`fits_after`, `EDGE_AHEAD`, `EDGE_MARGIN`) while the
-  followed faces' box would leave the picture after a zoom of the smaller of
-  `EDGE_AHEAD` and the factor still to do: a zoom carries a face away from the
-  middle faster than a tilt follows. The zoom axis is reset, so a zoom running
-  is stopped, and it starts again without the delay. A zoom out is never held.
-- No face, or a detection older than `STALE` (1 s), resets all axes and drives
-  nothing.
-- `max_zoom` -1 means zoom off: the axis is reset and only a zoom already in
-  motion is stopped, once; the camera's zoom is otherwise left alone.
+  shape. The same setting is the tolerance of the zoom, on ln of the size ratio.
+- No face, or a detection older than `STALE` (1 s), starts nothing new.
+- `max_zoom` -1 means zoom off: the camera's zoom is left alone.
 - Following is never persisted and starts off. Everything else (`manual`,
   `connection`, `camera`, `follow` settings, stream url and key) goes through
   `persist()` into `SETTINGS_FILE`; the file holds the stream key.

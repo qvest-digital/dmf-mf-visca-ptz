@@ -41,119 +41,73 @@ SWITCH_RATIO = 1.3
 FIT = 0.85
 # Weight of the newest detection in the smoothed target.
 SMOOTHING = 0.4
-# Share of the dead zone's radius an axis has to be off by to be driven while
-# the camera moves towards the goal.
+# Share of the dead zone's radius an axis has to be off by to be nudged while
+# the other one is.
 AXIS_SHARE = 0.25
 # Position error, as a share of the picture's shorter side, at which the full maximum speed
 # is used; below it the speed falls in proportion, so the camera eases in.
 PAN_FULL_SPEED_AT = 0.25
-ZOOM_FULL_SPEED_AT = 0.7
-# Seconds from a command to its effect showing in the error, besides the
-# detector's own latency: smoothing, the stream and the camera's reaction.
-LAG = 0.8
-# Weight of the newest sample in the measured closing rate of an error.
-CLOSING_SMOOTHING = 0.3
-# The highest an early stop may end a move, as a share of the dead zone. A
-# move ends below the error that starts one, or it would end where it can
-# start again at once, and the axis would stop and restart over and over.
-STOP_BELOW = 0.9
-# Pan and tilt move in timed pulses: a move command, a wait, a stop command.
-# The picture shows a move a fraction of a second late and the slowest speed
-# already carries it further than a dead zone is wide, so a move that waits
-# for the picture to say stop goes past the goal every time.
-# Shorter sides of the picture that one unit of pan or tilt speed covers per
-# second, before a pulse has measured it; deliberately high, so that the first
-# pulse falls short of the goal.
-RATE_PRIOR = 0.7
-# Share of the distance to the goal that a pulse covers; the next pulse takes
-# up the rest, so a rate that is a little off does not end beyond the goal.
-PULSE_GAIN = 0.85
-# Seconds after a pulse before the error is believed again at the earliest,
-# and at the latest: the stream and the camera's stop trail the stop command
-# by a time that is not known, so the picture has to stand still as well.
-SETTLE = 0.4
-SETTLE_MAX = 1.5
-# The picture stands still when the error changed by less than this, in
-# shorter sides, over STILL_FOR seconds.
-STILL = 0.008
-STILL_FOR = 0.2
-# The shortest pulse sent, which a correction still outside the dead zone gets
-# however small it is, and the shortest one a higher speed may make.
-MIN_PULSE = 0.03
-TARGET_PULSE = 0.15
-MAX_PULSE = 1.0
-# Weight of a measured rate in the estimate, and how far one measurement may
-# move it, as a factor.
-RATE_SMOOTHING = 0.5
-RATE_STEP = 2.0
-# A pulse that moved the picture by less than this share of what it should
-# have teaches nothing: the camera is at the end of its range, or something
-# holds it, and a rate learned from that makes every later pulse far too long.
-LEARN_MIN_SHARE = 0.25
-# The rate is kept below this, so that no run of odd measurements makes a
-# pulse more than a few times too short.
-RATE_CEIL = RATE_PRIOR * 4
-# A zoom moves the picture too, which a measured rate has to be freed of: the
-# measurement is noisy by about the zoom's own size, so while a zoom ran, only
-# a pulse that should move the picture by this much, in shorter sides, teaches
-# anything, and a zoom smaller than ZOOM_NEGLIGIBLE, as a ln of the size ratio,
-# is not corrected for at all.
-LEARN_MIN_MOVE = 0.05
-ZOOM_NEGLIGIBLE = 0.02
-# A zoom in carries a face away from the middle of the picture faster than a
-# tilt can follow, so it is held while a zoom of this factor, the most it may
-# get ahead of the pan and tilt by, would put the face box out of the picture,
-# less EDGE_MARGIN as a share of it on every side. A smaller zoom still to do
-# is the factor instead.
-EDGE_AHEAD = 1.25
-EDGE_MARGIN = 0.02
-# With the camera's position read back a zoom in is never held: a step is only
-# kept to the factor the face box has room for, and never below this, as the
-# pan and tilt follow it in and a face already on its mark has to zoom anyway.
-MIN_ZOOM_FACTOR = 1.05
+# Share of the picture kept free on every side of the face box when a zoom in
+# is sized: it carries a face away from the middle.
+EDGE_MARGIN = 0.05
 # A detection older than this, in seconds, no longer counts as a face seen.
 STALE = 1.0
-# With the camera's position read back, pan and tilt go to an absolute position
-# computed from where the picture shows the face, one step at a time: the camera
-# ends its own move, so nothing is timed. A step is judged once the camera has
-# stopped and the picture has had PICTURE_LAG seconds to show it.
-# How far an axis goes, in the camera's position units, before it is known how
-# far one picture side is: the direction of the camera's counting is learned
-# from what it does to the picture.
-PROBE_COUNTS = 12
-# A probe too small to show in the picture doubles for the next one, this many times at the most.
-PROBE_DOUBLINGS = 7
-# Share of the distance to the goal a step covers.
-STEP_GAIN = 0.85
-# A move has arrived within this many counts of its target, or when the position
-# changed by fewer than STATIONARY counts over STATIONARY_FOR seconds, and is
-# given up on after MOVE_MAX seconds.
-ARRIVED = 4
-STATIONARY = 3
-STATIONARY_FOR = 0.3
-MOVE_MAX = 6.0
-PICTURE_LAG = 0.8
-# One measurement of the counts per picture side may change the estimate by this
-# factor, with this weight; below the smallest move and picture change it teaches nothing.
-SCALE_STEP = 3.0
-SCALE_SMOOTHING = 0.5
-# Zoom goes by position the same way. Its first step is a probe of this many
-# counts towards the goal, doubled like a pan probe while too small to show; a
-# zoom move has arrived within ZOOM_ARRIVED counts; a step teaches nothing
-# below LEARN_MIN_ZOOM counts of movement or LEARN_MIN_SIZE of ln face height,
-# and goes to no position beyond ZOOM_MAX, the most any Sony camera takes; where a
-# camera ends sooner, a step that stops short of its target says so.
-ZOOM_PROBE = 300
-ZOOM_ARRIVED = 10
-LEARN_MIN_ZOOM = 20
-LEARN_MIN_SIZE = 0.02
+
+# The lens of a Sony 30x camera, for going by the position it reports: zoom
+# position and magnification, from Sony's table. In between, the ln of the
+# magnification is interpolated.
+LENS = ((0x0000, 1.0), (0x2628, 4.0), (0x3A0A, 15.0), (0x4000, 30.0))
+# Digital zoom goes on from the end of the lens up to this position.
 ZOOM_MAX = 0x7AC0
-LEARN_MIN_COUNTS = 5
-LEARN_MIN_ERROR = 0.04
+# Pan or tilt counts the shorter side of the picture spans at magnification 1,
+# measured on the camera; at magnification m it spans this over m.
+COUNTS_PER_SIDE = 2150
+# Counts per second the camera pans and tilts at speed 1, at any zoom, and
+# zooms to a position at the least, measured on it.
+PAN_RATE = 50
+ZOOM_RATE = 3000
+# Seconds the picture trails the reported position by, besides the detector's latency.
+PICTURE_LAG = 0.3
+# Seconds after the camera has stopped before the picture is believed to stand still.
+SETTLE = 0.8
+# The camera has arrived within this many counts of its target, or stands
+# still when the position changed by less over STILL_FOR seconds; a move is
+# given START seconds to begin.
+ARRIVED = 4
+ZOOM_ARRIVED = 10
+STILL_FOR = 0.5
+START = 1.0
+# A move under way gets a new target once the face asks for one this far off,
+# in shorter sides or ln of the size, and at most once in REAIM_EVERY seconds.
+REAIM = 0.25
+REAIM_EVERY = 1.0
+# The least a zoom in step enlarges the picture by, room or not: a face that
+# is on its mark near an edge still has to be zoomed in on.
+MIN_ZOOM_FACTOR = 1.05
 # The camera's position is read this old at the most, in seconds.
 POSITION_STALE = 1.0
-# A step not judged within this many seconds, for want of a face, is forgotten.
-STEP_STALE = 10.0
+
+# Without a position the camera is nudged: it pans and tilts, or zooms, for a
+# time, stops, and the picture is judged NUDGE_SETTLE seconds later. A move
+# that waited for the picture to say stop would go past the goal, as the
+# picture shows the move and its stop late.
+NUDGE_SETTLE = 1.0
+MIN_NUDGE = 0.05
+MAX_NUDGE = 2.0
+# A nudge not judged this many seconds after, for want of a face, is forgotten.
+NUDGE_FORGOTTEN = 3.0
+# Share of the distance to the goal a nudge is timed for.
+NUDGE_GAIN = 0.85
+# How far one unit of speed moves the picture per second, in shorter sides, or
+# ln of the size for a zoom: the first guess, high so that the first nudge
+# falls short, and the bounds. One nudge changes the guess by RATE_STEP at the
+# most, as the face may have moved too.
+RATE_FIRST = 0.7
+RATE_MIN = 0.01
+RATE_MAX = 3.0
+RATE_STEP = 2.0
+# A nudge that moved the picture by less than this did not move it.
+UNMOVED = 0.01
 
 
 class Settings:
@@ -174,6 +128,7 @@ class Settings:
     def __init__(self):
         self.mode = 'biggest'
         self.shot = 'waist_shot'
+        self.use_position = True   # go by the position the camera reports, where it does
         for name, (_, _, _, default) in self.FIELDS.items():
             setattr(self, name, default)
 
@@ -187,6 +142,10 @@ class Settings:
             if data['shot'] not in SHOTS:
                 raise ValueError(f"shot must be one of {', '.join(SHOTS)}")
             changes['shot'] = data['shot']
+        if 'use_position' in data:
+            if not isinstance(data['use_position'], bool):
+                raise ValueError("use_position must be true or false")
+            changes['use_position'] = data['use_position']
         for name, (kind, low, high, _) in self.FIELDS.items():
             if name not in data:
                 continue
@@ -204,7 +163,7 @@ class Settings:
             setattr(self, name, value)
 
     def as_dict(self):
-        out = {'mode': self.mode, 'shot': self.shot}
+        out = {'mode': self.mode, 'shot': self.shot, 'use_position': self.use_position}
         out.update({name: getattr(self, name) for name in self.FIELDS})
         return out
 
@@ -311,80 +270,43 @@ def speed(error, top, full):
 
 
 class Drive:
-    """What the camera should do now: directions are -1, 0 or 1 in picture
-    terms (pan right and tilt down are positive, tele is positive)."""
+    """What the camera should do now: go to a position, be nudged, or, when
+    idle, nothing."""
 
-    def __init__(self, pan=0, tilt=0, zoom=0, pan_speed=1, tilt_speed=1, zoom_speed=0, pan_for=None, tilt_for=None,
-                 to=None, zoom_to=None):
-        self.pan, self.tilt, self.zoom = pan, tilt, zoom
-        # The zoom position to go to, in the camera's units, instead of a zoom move.
-        self.zoom_to = zoom_to
-        # Seconds a pan or tilt runs before it is stopped; None is until told otherwise.
-        self.pan_for, self.tilt_for = pan_for, tilt_for
-        # (pan, tilt) position to go to, in the camera's units, instead of a move.
-        self.to = to
-        self.pan_speed = pan_speed if pan else 1
-        self.tilt_speed = tilt_speed if tilt else 1
-        self.zoom_speed = zoom_speed if zoom else 0
-
-    def key(self):
-        return (self.pan, self.tilt, self.zoom, self.pan_speed, self.tilt_speed, self.zoom_speed,
-                self.pan_for, self.tilt_for, self.to, self.zoom_to)
+    def __init__(self, to=None, zoom_to=None, pan_speed=1, tilt_speed=1, nudge=None):
+        # (pan, tilt) and zoom position to go to, in the camera's units.
+        self.to, self.zoom_to = to, zoom_to
+        self.pan_speed, self.tilt_speed = pan_speed, tilt_speed
+        # {'pan', 'tilt' or 'zoom': (direction, speed, seconds)}, direction 1
+        # or -1 in picture terms: right, down and tele are positive. Zoom
+        # speeds count from 1 here.
+        self.nudge = nudge or {}
 
     def idle(self):
-        return not (self.pan or self.tilt or self.zoom or self.zoom_to is not None)
+        return self.to is None and not self.nudge
 
 
-class Axis:
-    """Starts moving only once an error has stayed above the dead zone for the
-    delay, and keeps moving until it is inside half of it, so a camera that
-    settles does not twitch and a face that steps aside is not chased."""
+def ln_magnification(zoom):
+    """ln of the magnification at a zoom position."""
+    if zoom > LENS[-1][0]:
+        # Digital zoom crops the picture in proportion to 0x8000 - position.
+        return math.log(LENS[-1][1] * 0x4000 / (0x8000 - min(zoom, ZOOM_MAX)))
+    for (low, m0), (high, m1) in zip(LENS, LENS[1:]):
+        if zoom <= high:
+            share = max(0.0, (zoom - low) / (high - low))
+            return math.log(m0) + share * math.log(m1 / m0)
 
-    def __init__(self):
-        self.since = None
-        self.moving = False
-        self.last = None      # (error size, time) of the previous update while moving
-        self.closing = 0.0    # smoothed rate at which the error shrinks, per second
 
-    def reset(self):
-        self.since, self.moving, self.last, self.closing = None, False, None, 0.0
-
-    def update(self, error, tolerance, delay, now, lag=0.0):
-        """lag is the seconds between the camera moving and the error showing
-        it. A camera that is closing in is already that far ahead of what the
-        error says, so the stop comes early by the distance it covers in that
-        time, never so early that the move ends where it began."""
-        size = abs(error)
-        if self.moving:
-            if self.last is not None and now > self.last[1]:
-                rate = (self.last[0] - size) / (now - self.last[1])
-                self.closing += CLOSING_SMOOTHING * (rate - self.closing)
-            self.last = (size, now)
-            if size < min(tolerance / 2 + max(0.0, self.closing) * lag, tolerance * STOP_BELOW):
-                self.reset()
-        elif size > tolerance:
-            if self.since is None:
-                self.since = now
-            if now - self.since >= delay:
-                self.moving = True
-                self.last, self.closing = (size, now), 0.0
+def zoom_position(ln_m):
+    """The zoom position with this ln of the magnification, kept to the camera's range."""
+    low, high = 0, ZOOM_MAX
+    while low < high:
+        middle = (low + high) // 2
+        if ln_magnification(middle) < ln_m:
+            low = middle + 1
         else:
-            self.since = None
-        return self.moving
-
-    def waiting(self, delay, now):
-        return None if self.since is None or self.moving else max(0.0, delay - (now - self.since))
-
-
-def zoomed_errors(scene, zoomed):
-    """The errors a picture would show after a zoom alone changed the size of
-    what it shows by ln zoomed: a zoom scales everything about the middle of
-    the frame. scene holds the position, the goal and the frame's aspect."""
-    k = math.exp(zoomed)
-    x = 0.5 + (scene['x'] - 0.5) * k
-    y = 0.5 + (scene['eye_y'] - 0.5) * k
-    return {'pan': (x - scene['goal_x']) * max(scene['aspect'], 1.0),
-            'tilt': (y - scene['goal_y']) * max(1.0 / scene['aspect'], 1.0)}
+            high = middle
+    return low
 
 
 def room_for(extent):
@@ -394,395 +316,237 @@ def room_for(extent):
     return min((0.5 - EDGE_MARGIN) / max(abs(edge - 0.5), 1e-6) for edge in extent)
 
 
-def fits_after(extent, factor):
-    """True when a box (left, top, right, bottom, in fractions of the picture)
-    is still inside it, less EDGE_MARGIN, once a zoom has made it factor times
-    as big about the middle of the frame."""
-    return all(EDGE_MARGIN <= 0.5 + (edge - 0.5) * factor <= 1 - EDGE_MARGIN for edge in extent)
+class View:
+    """What the picture says at one moment: x and y are how far the face is
+    from the middle, goal_x and goal_y how far it should be, all in shorter
+    sides of the picture, so they are alike in pixels for any frame shape.
+    size is ln of the factor the face has to grow by, scale the ln of its
+    height, extent the box around it."""
+
+    def __init__(self, x, y, goal_x, goal_y, size, scale, extent, latency):
+        self.x, self.y, self.goal_x, self.goal_y = x, y, goal_x, goal_y
+        self.size, self.scale, self.extent, self.latency = size, scale, extent, latency
+        self.pan, self.tilt = x - goal_x, y - goal_y      # the errors
+        self.distance = math.hypot(self.pan, self.tilt)
 
 
-class Pulser:
-    """Plans the pan and tilt pulses. A pulse starts once the distance from
-    the goal has stayed above the dead zone for the delay, runs for as long as
-    the camera needs to cover the distance at its measured rate, and is
-    followed by a settling time in which nothing is judged. The rate is
-    measured from how far the picture went, so a camera or a zoom that moves
-    it faster or slower is learned within a pulse or two."""
+class ByPosition:
+    """Drives a camera that reports its position. The lens says how many
+    counts the picture spans at a zoom, so one look at the picture gives the
+    pan, tilt and zoom to go to, and the camera goes to all three at once.
+    Positions count up to the right and upwards."""
 
     def __init__(self):
-        self.since = None
-        self.busy_until = None
-        self.sent = None      # (picture before, {axis: (direction, speed, seconds)}) of the pulse settling
-        self.least = self.until = None    # the earliest and the latest time the settling ends
-        self.trail = []       # (time, errors) while settling
-        self.disturbed = False   # something else moved the picture while it settled
-        self.rate = {'pan': RATE_PRIOR, 'tilt': RATE_PRIOR}
+        self.reset()
 
     def reset(self):
-        self.since, self.busy_until, self.sent, self.least, self.until, self.trail = None, None, None, None, None, []
-        self.disturbed = False
+        self.since = None      # when the error left the dead zone
+        self.trail = []        # (time, position) as reported, as far back as the picture trails
+        self.going = {}        # axis: direction of the move under way, as in Drive.nudge
+        self.target = None     # the position gone to, None at rest
+        self.sent = None       # when it was sent
+        self.start = None      # the position it was sent from
+        self.rested = None     # when the camera was last seen to arrive
+        self.top = ZOOM_MAX    # the furthest the zoom goes
+        self.stuck = 0         # zoom moves in a row that did not begin
 
-    def busy(self, now):
-        return self.busy_until is not None and now < self.busy_until
+    def pause(self):
+        """The face is gone: a move goes on, a wait starts again."""
+        self.since = None
 
-    def disturb(self):
-        """Something other than the pulse moves the picture while it settles
-        and cannot be told from it: another face changes the error at once.
-        What the picture went is then not the pulse's doing and teaches
-        nothing. A zoom is not this, as its share is known and taken out."""
-        if self.sent is not None:
-            self.disturbed = True
+    def note(self, now, position):
+        """Takes the camera's position, on every step, face or not."""
+        if self.trail and position['at'] - self.trail[-1][0] > POSITION_STALE:
+            self.trail = []    # where it was before a gap says nothing about now
+        if not self.trail or position['at'] > self.trail[-1][0]:
+            self.trail.append((position['at'], position))
+        while now - self.trail[0][0] > 5.0:
+            self.trail.pop(0)
+        if self.target is not None and self._stopped(now, position):
+            self._check_top(position)
+            self.target, self.rested, self.going = None, now, {}
 
-    def settling(self, now, errors):
-        """True while the picture is not believed yet after a pulse: for
-        SETTLE at least, then while it still moves. It stands still when the
-        error changed by less than STILL over STILL_FOR seconds, and is
-        believed anyway after SETTLE_MAX."""
-        self.trail = [(t, e) for t, e in self.trail + [(now, errors)] if now - t <= STILL_FOR + 0.1]
-        if now < self.least:
+    def _stopped(self, now, position):
+        if all(abs(position[k] - self.target[k]) <= near
+               for k, near in (('pan', ARRIVED), ('tilt', ARRIVED), ('zoom', ZOOM_ARRIVED))):
             return True
-        old = [(t, e) for t, e in self.trail if now - t >= STILL_FOR]
-        if now >= self.until or (old and all(abs(old[-1][1][a] - errors[a]) < STILL for a in errors)):
-            self.busy_until = now
+        if now - self.sent < START:
             return False
-        self.busy_until = now + 0.05
-        return True
+        recent = [p for t, p in self.trail if now - t <= STILL_FOR]
+        # A camera that stops answering for a moment has not stopped moving.
+        return len(recent) > 2 and all(max(p[k] for p in recent) - min(p[k] for p in recent) < near
+                   for k, near in (('pan', ARRIVED), ('tilt', ARRIVED), ('zoom', ZOOM_ARRIVED)))
 
-    def learn(self, now, errors, scene):
-        """errors is {axis: error} once the settling is over: the distance the
-        picture went towards the goal, over the speed and time it ran for.
-        scene is the picture now, as scene_at() takes it; where a zoom went in
-        the meantime, the error it alone would have left is the one the
-        pulse's distance is measured from."""
-        if self.sent is None:
+    def _check_top(self, position):
+        """A camera whose digital zoom is off ends sooner than ZOOM_MAX: two
+        zooms in a row that do not begin say so, as one may be a lost packet."""
+        if self.target['zoom'] <= self.start['zoom'] + ZOOM_ARRIVED:
             return
-        if self.settling(now, errors):
+        if position['zoom'] - self.start['zoom'] > ZOOM_ARRIVED:
+            self.stuck = 0
             return
-        (before, scene_before), plan = self.sent
-        self.sent, self.trail = None, []
-        if self.disturbed:
-            log.info("settled, rates kept: another face moved the picture as well")
-            return
-        zoomed = scene['scale'] - scene_before['scale']
-        if abs(zoomed) > ZOOM_NEGLIGIBLE:
-            before = zoomed_errors(scene_before, zoomed)
-        for axis, (direction, speed, seconds) in plan.items():
-            went = direction * (before[axis] - errors[axis])
-            if abs(zoomed) > ZOOM_NEGLIGIBLE and self.rate[axis] * speed * seconds < LEARN_MIN_MOVE:
-                log.info("settled, %s rate kept: too small a pulse to tell from the zoom", axis)
-                continue
-            if went <= 0:
-                # It did not come closer, or the face moved: nothing to learn.
-                log.info("settled: %s %.3f -> %.3f, did not come closer, rate stays %.3f",
-                         axis, before[axis], errors[axis], self.rate[axis])
-                continue
+        self.stuck += 1
+        if self.stuck >= 2:
+            self.top = position['zoom']
+            log.info("the zoom goes no further than %d", self.top)
+
+    def _aim(self, view, seen, zooming):
+        """The position that puts the face on its mark, given the position the
+        picture was taken at, and the ln magnification there."""
+        ln_m = ln_magnification(seen['zoom'])
+        after, zoom = ln_m, seen['zoom']
+        if zooming:
+            most = math.log(max(room_for(view.extent), MIN_ZOOM_FACTOR))
+            zoom = min(zoom_position(ln_m + min(view.size, most)), self.top)
+            after = ln_magnification(zoom)
+        side, side_after = COUNTS_PER_SIDE / math.exp(ln_m), COUNTS_PER_SIDE / math.exp(after)
+        return {'pan': round(seen['pan'] + view.x * side - view.goal_x * side_after),
+                'tilt': round(seen['tilt'] - view.y * side + view.goal_y * side_after),
+                'zoom': zoom}, after
+
+    def step(self, now, view, position, s):
+        """Returns (Drive, state, wait), as Tracker.step does."""
+        tolerance = s.dead_zone / 100
+        at = now - PICTURE_LAG - view.latency
+        seen = next((p for t, p in reversed(self.trail) if t <= at), self.trail[0][1])
+        if self.target is not None:
+            if now - self.sent < REAIM_EVERY:
+                return Drive(), 'moving', None
+            zooming = s.max_zoom >= 0 and (self.target['zoom'] != self.start['zoom'] or abs(view.size) > tolerance)
+            aim, after = self._aim(view, seen, zooming)
+            side = COUNTS_PER_SIDE / math.exp(after)
+            off = math.hypot(aim['pan'] - self.target['pan'], aim['tilt'] - self.target['tilt']) / side
+            off_zoom = abs(after - ln_magnification(self.target['zoom'])) if zooming else 0.0
+            if max(off, off_zoom) <= max(REAIM, tolerance):
+                return Drive(), 'moving', None
+            return self._go(now, aim, view, seen, position, s), 'moving', None
+        if self.rested is not None and now - self.rested < SETTLE:
+            return Drive(), 'moving', None
+        zooming = s.max_zoom >= 0 and abs(view.size) > tolerance and not (
+            view.size > 0 and position['zoom'] >= self.top - ZOOM_ARRIVED
+            or view.size < 0 and position['zoom'] <= ZOOM_ARRIVED)
+        if view.distance <= tolerance and not zooming:
+            self.since = None
+            return Drive(), 'in_position', None
+        if self.since is None:
+            self.since = now
+        if now - self.since < s.delay:
+            return Drive(), 'waiting', s.delay - (now - self.since)
+        aim, _ = self._aim(view, seen, zooming)
+        return self._go(now, aim, view, seen, position, s), 'moving', None
+
+    def _go(self, now, aim, view, seen, position, s):
+        side = COUNTS_PER_SIDE / math.exp(ln_magnification(seen['zoom']))
+        way = {k: abs(aim[k] - position[k]) for k in ('pan', 'tilt')}
+        tops = {'pan': s.max_pan, 'tilt': s.max_tilt}
+        far, near = ('pan', 'tilt') if way['pan'] >= way['tilt'] else ('tilt', 'pan')
+        # Not there before the zoom: the place it goes to is only in the picture
+        # once that has zoomed out.
+        zoom_takes = abs(aim['zoom'] - position['zoom']) / ZOOM_RATE
+        most = max(1, min(tops[far], int(way[far] / max(PAN_RATE * zoom_takes, 1))))
+        speeds = {far: speed(way[far] / side, most, PAN_FULL_SPEED_AT)}
+        # The shorter way at the lower speed, so that both end together.
+        speeds[near] = max(1, min(tops[near], round(speeds[far] * way[near] / max(way[far], 1))))
+        log.info("go: pan %d to %d, tilt %d to %d, zoom %d to %d at speed %d/%d; off by %.3f/%.3f, size %.3f",
+                 position['pan'], aim['pan'], position['tilt'], aim['tilt'], position['zoom'], aim['zoom'],
+                 speeds['pan'], speeds['tilt'], view.pan, view.tilt, view.size)
+        zoom_moves = abs(aim['zoom'] - (self.target or position)['zoom']) > ZOOM_ARRIVED
+        self.target, self.sent, self.start, self.since = aim, now, position, None
+        # Counts go up upwards, directions downwards.
+        self.going = {axis: 1 if (aim[axis] > position[axis]) == (axis != 'tilt') else -1
+                      for axis, near in (('pan', ARRIVED), ('tilt', ARRIVED), ('zoom', ZOOM_ARRIVED))
+                      if abs(aim[axis] - position[axis]) > near}
+        return Drive(pan_speed=speeds['pan'], tilt_speed=speeds['tilt'], to=(aim['pan'], aim['tilt']),
+                     zoom_to=aim['zoom'] if zoom_moves else None)
+
+
+class ByTime:
+    """The backup for a camera that does not say where it is. One nudge at a
+    time, of pan and tilt or of the zoom, timed by how fast the last ones
+    moved the picture. A zoom out goes first, as it brings the face towards
+    the middle, then takes turns with pan and tilt, as the camera may be at
+    its widest; a zoom in goes last."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.since = None      # when the error left the dead zone
+        self.until = None      # when the picture is believed again
+        self.nudge = {}        # axis: (error before, speed * seconds) of the nudge being settled
+        self.going = {}        # axis: direction of the nudge being settled
+        self.stuck = {}        # axis: direction in which a nudge did not move the picture
+        self.scale = None      # ln of the face's height before it
+        self.zoomed = False    # the last nudge was one of the zoom
+        self.rate = {'pan': RATE_FIRST, 'tilt': RATE_FIRST, 'zoom': RATE_FIRST}
+
+    def pause(self):
+        """The face is gone: a wait starts again. A nudge ends itself and is
+        judged when the face is back: the detector drops one for a frame now
+        and then."""
+        self.since = None
+
+    def _learn(self, errors, scale):
+        for axis, (before, run) in self.nudge.items():
+            went = (before - errors[axis]) * (1 if before > 0 else -1)
             old = self.rate[axis]
-            if went < LEARN_MIN_SHARE * old * seconds * speed:
-                log.info("settled: %s %.3f -> %.3f, barely moved, rate stays %.3f",
-                         axis, before[axis], errors[axis], old)
-                continue
-            measured = went / (seconds * speed)
-            measured = min(max(measured, old / RATE_STEP), old * RATE_STEP)
-            self.rate[axis] = min(old + RATE_SMOOTHING * (measured - old), RATE_CEIL)
-            log.info("settled: %s %.3f -> %.3f, rate %.3f -> %.3f per speed unit and second",
-                     axis, before[axis], errors[axis], old, self.rate[axis])
+            if went < UNMOVED:
+                self.stuck[axis] = self.going[axis]
+            rate = min(max(went / run, old / RATE_STEP), old * RATE_STEP, RATE_MAX)
+            # That slow means at the end of the range, which says nothing about the speed.
+            self.rate[axis] = rate if rate >= RATE_MIN else RATE_FIRST
+            log.info("nudge: %s went %.3f of %.3f, rate %.3f to %.3f", axis, went, abs(before), old, self.rate[axis])
+        if 'zoom' in self.nudge:
+            # What the picture shows spans less or more of the world now.
+            for axis in ('pan', 'tilt'):
+                self.rate[axis] = min(max(self.rate[axis] * math.exp(scale - self.scale), RATE_MIN), RATE_MAX)
 
-    def update(self, distance, tolerance, delay, now):
-        """True when a pulse should start now."""
-        if self.busy(now):
-            return False
-        if distance <= tolerance:
+    def step(self, now, view, s):
+        """Returns (Drive, state, wait), as Tracker.step does."""
+        tolerance = s.dead_zone / 100
+        errors = {'pan': view.pan, 'tilt': view.tilt, 'zoom': view.size}
+        if self.until is not None:
+            if now < self.until:
+                return Drive(), 'moving', None
+            if now - self.until < NUDGE_FORGOTTEN:
+                self._learn(errors, view.scale)
+            self.until, self.nudge, self.going = None, {}, {}
+        room = math.log(room_for(view.extent))
+        off = view.distance > tolerance
+        zooms = s.max_zoom >= 0 and abs(view.size) > tolerance and (view.size < 0 or room > 0)
+        if not off and not zooms:
             self.since = None
-            return False
+            return Drive(), 'in_position', None
         if self.since is None:
             self.since = now
-        return now - self.since >= delay
-
-    def plan(self, now, errors, scene, tops, tolerance, speed_for):
-        """Starts a pulse towards the goal on every axis that is far enough
-        off; returns {axis: (direction, speed, seconds)}."""
-        plan = {}
-        for axis, error in errors.items():
-            if abs(error) <= tolerance * AXIS_SHARE:
-                continue
-            rate = self.rate[axis]
-            need = PULSE_GAIN * abs(error)
-            # More speed only while the pulse stays long enough to time.
-            speed = max(1, min(speed_for(error, tops[axis]), int(need / (rate * TARGET_PULSE))))
-            seconds = need / (rate * speed)
-            plan[axis] = (1 if error > 0 else -1, speed, min(max(seconds, MIN_PULSE), MAX_PULSE))
-        self.since = None
-        if plan:
-            for axis, (direction, speed, seconds) in plan.items():
-                log.info("pulse: %s %+d, speed %d for %.3f s, error %.3f, rate %.3f",
-                         axis, direction, speed, seconds, errors[axis], self.rate[axis])
-            self.sent, self.disturbed = ((dict(errors), scene), plan), False
-            seconds = max(sec for _, _, sec in plan.values())
-            self.busy_until = self.least = now + seconds + SETTLE
-            self.until, self.trail = now + seconds + SETTLE_MAX, []
-        return plan
-
-    def waiting(self, delay, now):
-        return None if self.since is None or self.busy(now) else max(0.0, delay - (now - self.since))
-
-
-class Aimer:
-    """Pan and tilt by the camera's own position. A step goes to the absolute
-    position the picture says the face is at: the position now, plus the error
-    times the counts per picture side. That scale is the counts a face's height
-    spans (k) over the face's height in the picture, as a face is the same size
-    whatever the zoom; it is learned from what each step did to the picture,
-    sign included. The camera ends the move itself, so there is nothing to time
-    and nothing to overshoot but the scale, which the next step corrects."""
-
-    def __init__(self):
-        self.k = {'pan': None, 'tilt': None}   # counts a face's height spans, signed
-        self.sign = {'pan': 1, 'tilt': -1}     # the guess for the first step: pan right and tilt up count up
-        self.probe = {'pan': PROBE_COUNTS, 'tilt': PROBE_COUNTS}
-        self.move = None       # the step in progress
-        self.since = None
-        self.trail = []        # (time, pan, tilt) while a step runs, to see the camera stand still
-        self.disturbed = False
-
-    def reset(self):
-        self.move, self.since, self.trail, self.disturbed = None, None, [], False
-
-    def disturb(self):
-        if self.move is not None:
-            self.disturbed = True
-
-    def busy(self, now):
-        return self.move is not None
-
-    def stopped(self, now, position):
-        """True once the position has changed by less than STATIONARY over STATIONARY_FOR."""
-        self.trail = [(t, p, q) for t, p, q in self.trail + [(now, position['pan'], position['tilt'])]
-                      if now - t <= STATIONARY_FOR + 0.2]
-        old = [(t, p, q) for t, p, q in self.trail if now - t >= STATIONARY_FOR]
-        return bool(old) and all(abs(old[-1][1] - p) < STATIONARY and abs(old[-1][2] - q) < STATIONARY
-                                 for _, p, q in self.trail)
-
-    def judge(self, now, errors, scene, position, waiting=False):
-        """Learns from the step in progress once it is over; True while it is not.
-        waiting holds the judgment, as a zoom is still changing the picture."""
-        move = self.move
-        if move is None:
-            return False
-        if now - move['at'] > STEP_STALE:
-            log.info("step dropped: no judgment within %.0f s", STEP_STALE)
-            self.move, self.trail = None, []
-            return False
-        target = move['target']
-        arrived = all(abs(position[a] - target[a]) <= ARRIVED for a in target) or self.stopped(now, position)
-        if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
-            move['arrived'] = now
-        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG or waiting:
-            return True
-        self.move, self.trail = None, []
-        if self.disturbed:
-            log.info("step judged, scale kept: another face moved the picture as well")
-            return False
-        zoomed = scene['scale'] - move['scene']['scale']
-        before = zoomed_errors(move['scene'], zoomed) if abs(zoomed) > ZOOM_NEGLIGIBLE else move['errors']
-        for axis in target:
-            went = position[axis] - move['position'][axis]
-            changed = errors[axis] - before[axis]
-            if abs(went) < LEARN_MIN_COUNTS or abs(changed) < LEARN_MIN_ERROR:
-                log.info("step judged: %s went %+d counts, picture %+.3f, too little to learn from", axis, went, changed)
-                if self.k[axis] is None and abs(self.probe[axis]) < PROBE_COUNTS * 2 ** PROBE_DOUBLINGS:
-                    self.probe[axis] *= 2
-                continue
-            # A move of +went counts changes the error by -went / counts per picture side.
-            height = math.exp((scene['scale'] + move['scene']['scale']) / 2)
-            measured = -went / changed * height
-            old = self.k[axis]
-            if old is None:
-                self.k[axis] = measured
-            elif measured * old < 0:
-                log.info("step judged: %s moved the picture the other way, scale kept", axis)
-                continue
-            else:
-                low, high = sorted((abs(old) / SCALE_STEP, abs(old) * SCALE_STEP))
-                size = min(max(abs(measured), low), high)
-                self.k[axis] = math.copysign(abs(old) + SCALE_SMOOTHING * (size - abs(old)), old)
-            log.info("step judged: %s went %+d counts, error %.3f -> %.3f, counts per face height %s -> %.0f",
-                     axis, went, before[axis], errors[axis], "unknown" if old is None else f"{old:.0f}", self.k[axis])
-        return False
-
-    def update(self, distance, tolerance, delay, now):
-        """True when a step should start now."""
-        if self.move is not None:
-            return False
-        if distance <= tolerance:
-            self.since = None
-            return False
-        if self.since is None:
-            self.since = now
-        return now - self.since >= delay
-
-    def probing(self, errors, tolerance):
-        """True when a step now would have to probe an axis for its scale."""
-        return any(abs(error) > tolerance * AXIS_SHARE and self.k[axis] is None for axis, error in errors.items())
-
-    def plan(self, now, errors, scene, position, tops, tolerance, speed_for, zoomed=0.0):
-        """Starts a step on every axis that is far enough off; returns
-        {axis: (target position, speed)}. zoomed is the ln of the factor a zoom
-        still on its way will make the picture bigger by: the step is sized for
-        the picture as it will be by the time the camera gets there."""
-        plan = {}
-        height = math.exp(scene['scale'])
-        now_errors = errors
-        if abs(zoomed) > ZOOM_NEGLIGIBLE:
-            errors = zoomed_errors(scene, zoomed)
-            height *= math.exp(zoomed)
-        for axis, error in errors.items():
-            if abs(error) <= tolerance * AXIS_SHARE:
-                continue
-            if self.k[axis] is None:
-                delta = self.sign[axis] * (1 if error > 0 else -1) * self.probe[axis]
-            else:
-                delta = STEP_GAIN * error * self.k[axis] / height
-            target = min(max(position[axis] + round(delta), -0x7FFF), 0x7FFF)
-            plan[axis] = (target, speed_for(error, tops[axis]))
-        self.since = None
-        if plan:
-            for axis, (target, speed) in plan.items():
-                log.info("step: %s from %d to %d at speed %d, error %.3f, counts per face height %s",
-                         axis, position[axis], target, speed, errors[axis],
-                         "unknown" if self.k[axis] is None else f"{self.k[axis]:.0f}")
-            self.move = {'at': now, 'arrived': None, 'errors': dict(now_errors), 'scene': scene,
-                         'position': {a: position[a] for a in errors}, 'target': {a: t for a, (t, _) in plan.items()},
-                         'probing': any(self.k[a] is None for a in plan)}
-            self.trail, self.disturbed = [], False
-        return plan
-
-
-class Zoomer:
-    """Zoom by the camera's own position, the way Aimer does pan and tilt. A
-    step goes to the absolute zoom position the face's size asks for: the
-    position now plus the ln of the size still to change over c, the ln of the
-    face's height that one count of zoom changes it by. c is learned from what
-    each step did to the picture, and differs along the range, so it is
-    smoothed and every measurement may move it only so far. The camera ends
-    the move at its own speed, so a face can no longer be zoomed past."""
-
-    def __init__(self):
-        self.c = None
-        self.probe = ZOOM_PROBE
-        self.move = None
-        self.since = None
-        self.trail = []        # (time, zoom) while a step runs, to see the camera stand still
-        self.disturbed = False
-        self.end = {1: None, -1: None}     # where the camera stopped short twice going each way: the end of its range
-        self.short = {1: None, -1: None}   # where it stopped short once
-
-    def reset(self):
-        self.move, self.since, self.trail, self.disturbed = None, None, [], False
-
-    def disturb(self):
-        if self.move is not None:
-            self.disturbed = True
-
-    def busy(self):
-        return self.move is not None
-
-    def expected(self, zoom):
-        """The ln of the factor the step in progress still makes the picture bigger by."""
-        if self.move is None or self.c is None:
-            return 0.0
-        return self.c * (self.move['target'] - zoom)
-
-    def stopped(self, now, zoom):
-        self.trail = [(t, z) for t, z in self.trail + [(now, zoom)] if now - t <= STATIONARY_FOR + 0.2]
-        old = [(t, z) for t, z in self.trail if now - t >= STATIONARY_FOR]
-        return bool(old) and all(abs(old[-1][1] - z) < STATIONARY for _, z in self.trail)
-
-    def judge(self, now, scale, zoom):
-        """Learns from the step in progress once it is over; True while it is not."""
-        move = self.move
-        if move is None:
-            return False
-        if now - move['at'] > STEP_STALE:
-            log.info("zoom step dropped: no judgment within %.0f s", STEP_STALE)
-            self.move, self.trail = None, []
-            return False
-        arrived = abs(zoom - move['target']) <= ZOOM_ARRIVED or self.stopped(now, zoom)
-        if move['arrived'] is None and (arrived or now - move['at'] > MOVE_MAX):
-            move['arrived'] = now
-        if move['arrived'] is None or now - move['arrived'] < PICTURE_LAG:
-            return True
-        self.move, self.trail = None, []
-        direction = 1 if move['target'] > move['position'] else -1
-        if abs(zoom - move['target']) > 2 * ZOOM_ARRIVED and (zoom - move['target']) * direction < 0:
-            # One step that stops short may only be the camera pausing or a late
-            # answer; the same place twice is the end of its range.
-            before = self.short[direction]
-            if before is not None and abs(before - zoom) <= 3 * ZOOM_ARRIVED:
-                if self.end[direction] is None:
-                    log.info("zoom stopped at %d short of %d twice: the end of the camera's zoom", zoom, move['target'])
-                self.end[direction] = zoom
-            else:
-                log.info("zoom step stopped at %d short of %d, not yet taken as the end of the camera's zoom",
-                         zoom, move['target'])
-            self.short[direction] = zoom
+        if now - self.since < s.delay:
+            return Drive(), 'waiting', s.delay - (now - self.since)
+        self.scale = view.scale
+        self.zoomed = zooms and (not off or view.size < 0 and not self.zoomed)
+        if self.zoomed:
+            self._time('zoom', view.size, min(abs(view.size), room) if view.size > 0 else -view.size, s.max_zoom + 1)
         else:
-            self.short[direction] = None
-            if self.end[direction] is not None and (zoom - self.end[direction]) * direction > ZOOM_ARRIVED:
-                self.end[direction] = None
-        if self.disturbed:
-            log.info("zoom step judged, scale kept: another face moved the picture as well")
-            return False
-        went = zoom - move['position']
-        changed = scale - move['scale']
-        if abs(went) < LEARN_MIN_ZOOM or abs(changed) < LEARN_MIN_SIZE:
-            log.info("zoom step judged: went %+d counts, face height ln %+.3f, too little to learn from", went, changed)
-            if self.c is None and self.probe < ZOOM_PROBE * 2 ** PROBE_DOUBLINGS:
-                self.probe *= 2
-            return False
-        measured = changed / went
-        old = self.c
-        if measured <= 0:
-            log.info("zoom step judged: the face got smaller going %+d counts, scale kept", went)
-            return False
-        if old is None:
-            self.c = measured
-        else:
-            low, high = old / SCALE_STEP, old * SCALE_STEP
-            self.c = old + SCALE_SMOOTHING * (min(max(measured, low), high) - old)
-        log.info("zoom step judged: went %+d counts, size error %.3f -> %.3f, ln face height per 1000 counts %s -> %.3f",
-                 went, move['size'], move['size'] - changed, "unknown" if old is None else f"{old * 1000:.3f}",
-                 self.c * 1000)
-        return False
+            for axis, top in (('pan', s.max_pan), ('tilt', s.max_tilt)):
+                # An axis that is already close in is left alone.
+                if abs(errors[axis]) > AXIS_SHARE * tolerance:
+                    self._time(axis, errors[axis], abs(errors[axis]), top)
+        self.going = {axis: 1 if before > 0 else -1 for axis, (before, _, _) in self.nudge.items()}
+        nudge = {axis: (self.going[axis], fast, seconds) for axis, (_, fast, seconds) in self.nudge.items()}
+        self.nudge = {axis: (before, fast * seconds) for axis, (before, fast, seconds) in self.nudge.items()}
+        self.until = now + max(seconds for _, _, seconds in nudge.values()) + NUDGE_SETTLE
+        return Drive(nudge=nudge), 'moving', None
 
-    def update(self, size, tolerance, delay, now):
-        """True when a step should start now."""
-        if self.move is not None:
-            return False
-        if abs(size) <= tolerance:
-            self.since = None
-            return False
-        if self.since is None:
-            self.since = now
-        return now - self.since >= delay
-
-    def plan(self, now, size, scale, zoom, ahead):
-        """Starts a step of at most ahead, the ln of the factor a zoom in may make; returns the zoom
-        position to go to, None when there is nowhere to go."""
-        self.since = None
-        want = STEP_GAIN * (min(size, ahead) if size > 0 else max(size, -math.log(EDGE_AHEAD)))
-        delta = round(want / self.c) if self.c is not None else (self.probe if size > 0 else -self.probe)
-        target = min(max(zoom + delta, 0), ZOOM_MAX)
-        direction = 1 if delta > 0 else -1
-        if self.end[direction] is not None:
-            target = min(target, self.end[direction]) if direction > 0 else max(target, self.end[direction])
-        if abs(target - zoom) <= ZOOM_ARRIVED:
-            return None
-        log.info("zoom step: from %d to %d, size error %.3f, room for %.2f, ln face height per 1000 counts %s",
-                 zoom, target, size, math.exp(ahead), "unknown" if self.c is None else f"{self.c * 1000:.3f}")
-        self.move = {'at': now, 'arrived': None, 'scale': scale, 'size': size, 'position': zoom, 'target': target,
-                     'probing': self.c is None}
-        self.trail, self.disturbed = [], False
-        return target
+    def _time(self, axis, error, way, top):
+        """Times a nudge that covers most of the way, at the lowest speed that
+        does it in about a second."""
+        if self.stuck.get(axis) == (-1 if error > 0 else 1):
+            # It may have been at the end of its range, which made it look slow:
+            # on the way back it is not.
+            self.rate[axis] = RATE_FIRST
+            del self.stuck[axis]
+        seconds = NUDGE_GAIN * way / self.rate[axis]
+        fast = max(1, min(top, math.ceil(seconds)))
+        self.nudge[axis] = (error, fast, min(max(seconds / fast, MIN_NUDGE), MAX_NUDGE))
 
 
 class Tracker:
@@ -791,28 +555,26 @@ class Tracker:
 
     def __init__(self, settings):
         self.s = settings
-        self.place, self.zoom = Pulser(), Axis()    # place: pan and tilt together
-        self.aim = Aimer()
-        self.zoomer = Zoomer()
+        self.by_position, self.by_time = ByPosition(), ByTime()
         self.aspect = 1.0
         self.followed = None
-        self.seen = None      # smoothed (x, eye_y, ln size factor) and its time
-        self.scale = None     # smoothed ln of the followed faces' height, what a zoom changes
+        self.seen = None      # smoothed (x, eye_y, ln size factor)
+        self.scale = None     # smoothed ln of the followed faces' height
         self.extent = None    # box around the followed faces, (left, top, right, bottom)
-        self.held = False     # a zoom in was held last step, as the face would leave the picture
         self.faces = []
         self.latency_ms = None
         self.received = None
         self.chosen = ()
-        self.ids = None       # the ids of the followed faces, to see one join or leave
         self.last_box = None  # where the followed faces were last seen, for the log of a loss
 
     def reset(self):
-        for axis in (self.place, self.zoom, self.aim, self.zoomer):
-            axis.reset()
-        self.followed, self.seen, self.faces, self.chosen, self.ids = None, None, [], (), None
+        self.reset_moves()
+        self.followed, self.seen, self.faces, self.chosen = None, None, [], ()
         self.scale = self.extent = self.last_box = None
-        self.held = False
+
+    def reset_moves(self):
+        """Forgets what the camera was doing, but not the faces."""
+        self.by_position.reset(), self.by_time.reset()
 
     def _choose(self, faces):
         if self.s.mode == 'all':
@@ -833,18 +595,10 @@ class Tracker:
         if not faces:
             self.chosen = ()
             self._lost(f"no face in the detection ({len(detection.faces)} below the confidence)")
-            self.seen = self.ids = self.scale = self.extent = None
+            self.seen = self.scale = self.extent = None
             return
         chosen = self._choose(faces)
         self.chosen = tuple(id(f) for f in chosen)
-        # A face that joins or leaves the followed ones moves the error at
-        # once, which is no work of a pulse.
-        ids = frozenset(f.id for f in chosen)
-        if self.ids is not None and ids != self.ids:
-            self.place.disturb()
-            self.aim.disturb()
-            self.zoomer.disturb()
-        self.ids = ids
         _, want_h, eye_line, goal_x = SHOTS[self.s.shot]
         x = (min(f.left for f in chosen) + max(f.right for f in chosen)) / 2
         eye_y = sum(f.eye_y for f in chosen) / len(chosen)
@@ -889,147 +643,33 @@ class Tracker:
         log.info("face lost: %s; last seen left %.2f top %.2f right %.2f bottom %.2f, height %.3f",
                  why, left, top, right, bottom, height)
 
-    def scene(self):
-        """The picture as the pulses measure a zoom's share of it."""
-        goal = self.goal()
-        return {'x': self.seen[0], 'eye_y': self.seen[1], 'scale': self.scale,
-                'goal_x': goal['x'], 'goal_y': goal['y'], 'aspect': self.aspect}
-
-    def step(self, now, position=None, closed_loop=False):
+    def step(self, now, position=None, by_position=False):
         """Returns (Drive, state, wait): state is no_face, no_position,
         waiting, moving or in_position, and wait the seconds left before a
-        pending move starts. With closed_loop pan and tilt go by position, the
-        camera's own {'pan', 'tilt', 'at'}, and nothing moves without one."""
-        s = self.s
+        pending move starts. by_position goes by the camera's own {'pan',
+        'tilt', 'zoom', 'at'}, and nothing moves without one."""
+        if by_position:
+            if position is None or now - position['at'] > POSITION_STALE:
+                self.by_position.reset()
+                return Drive(), 'no_position', None
+            self.by_position.note(now, position)
         if self.seen is None or self.received is None or now - self.received > STALE:
             if self.seen is not None and self.received is not None:
                 self._lost(f"no detection for {now - self.received:.1f} s")
-            # A step to a position goes on and is judged when the face is back:
-            # the detector drops a face for a frame now and then.
-            self.place.reset(), self.zoom.reset()
+            self.by_position.pause(), self.by_time.pause()
             return Drive(), 'no_face', None
-        if closed_loop and (position is None or now - position['at'] > POSITION_STALE):
-            self.place.reset(), self.zoom.reset(), self.aim.reset(), self.zoomer.reset()
-            return Drive(), 'no_position', None
         x, eye_y, size = self.seen
         goal = self.goal()
-        ex = x - goal['x']
-        ey = eye_y - goal['y']
-        # The dead zone is a circle around the goal with a radius of a share of
-        # the shorter side of the picture, so it is as wide in pixels on every
-        # side whatever the frame's shape: errors are measured in shorter sides.
-        ux, uy = ex * max(self.aspect, 1.0), ey * max(1.0 / self.aspect, 1.0)
-        distance = math.hypot(ux, uy)
-        # The same setting is the size error left alone: ln of the size ratio
-        # is close to the share a face is too big or too small by.
-        tolerance = s.dead_zone / 100
-        lag = LAG + (self.latency_ms or 0) / 1000
-        # The wait keeps a camera at rest from chasing a face that steps
-        # aside. With an axis already moving the camera follows, and the
-        # others do not wait again: zooming shifts the picture, and a pan
-        # that waited a second each time would only nudge in between.
-        delay = 0.0 if self.zoom.moving else s.delay
-        errors = {'pan': ux, 'tilt': uy}
-        tops = {'pan': s.max_pan, 'tilt': s.max_tilt}
-        # Outside the circle both axes work towards it, but an axis that is
-        # already close in leaves its error alone instead of nudging at speed 1.
-        plan, to = {}, None
-        zoom_ok = (closed_loop and s.max_zoom >= 0 and position.get('zoom') is not None
-                   and now - (position.get('zoom_at') or 0) <= POSITION_STALE)
-        zoom_busy = zoom_ok and self.zoomer.judge(now, self.scale, position['zoom'])
-        # A zoom in multiplies how far the face is from the middle, so with the
-        # timed pulses it is held while it would put the face out of the
-        # picture. Going by position it is only kept to the room there is.
-        hold = not closed_loop and size > 0 and not fits_after(self.extent, min(math.exp(size), EDGE_AHEAD))
-        ahead = math.log(min(max(room_for(self.extent), MIN_ZOOM_FACTOR), EDGE_AHEAD))
-        zoom_to = None
-        if closed_loop:
-            placing = self.aim.judge(now, errors, self.scene(), position, waiting=zoom_busy)
-            aim_wants = not placing and self.aim.update(distance, tolerance, delay, now)
-            zoom_wants = zoom_ok and self.zoomer.update(size, tolerance, delay, now) and not zoom_busy
-            # Zoom and pan and tilt run together, the pan and tilt steps sized for
-            # the picture as the zoom will leave it. A step that has to learn its
-            # scale runs alone, as the other one moves the picture it learns from;
-            # of two such at once a zoom out goes first, as it only brings the face
-            # towards the middle.
-            aim_probes = aim_wants and self.aim.probing(errors, tolerance)
-            zoom_probes = zoom_wants and self.zoomer.c is None
-            if zoom_busy and self.zoomer.move['probing']:
-                aim_wants = False
-            if placing and self.aim.move['probing']:
-                zoom_wants = False
-            if zoom_busy and aim_probes:
-                aim_wants = False
-            if placing and zoom_probes:
-                zoom_wants = False
-            if aim_wants and zoom_wants and (aim_probes or zoom_probes):
-                if size < 0:
-                    aim_wants = False
-                else:
-                    zoom_wants = False
-            if not zoom_ok:
-                self.zoomer.reset()
-            elif zoom_wants:
-                zoom_to = self.zoomer.plan(now, size, self.scale, position['zoom'], ahead)
-                zoom_busy = zoom_to is not None
-            if aim_wants:
-                coming = self.zoomer.expected(position['zoom']) if zoom_busy else 0.0
-                plan = self.aim.plan(now, errors, self.scene(), position, tops, tolerance,
-                                     lambda error, top: speed(error, top, PAN_FULL_SPEED_AT), coming)
-                # An axis that is near keeps where it is.
-                if plan:
-                    to = (plan['pan'][0] if 'pan' in plan else position['pan'],
-                          plan['tilt'][0] if 'tilt' in plan else position['tilt'])
-        else:
-            self.place.learn(now, errors, self.scene())
-            placing = self.place.busy(now)
-            if self.place.update(distance, tolerance, delay, now):
-                plan = self.place.plan(now, errors, self.scene(), tops, tolerance,
-                                       lambda error, top: speed(error, top, PAN_FULL_SPEED_AT))
-        zoom = False
-        quick = 0.0 if placing or plan or self.held else delay
-        if closed_loop:
-            pass
-        elif s.max_zoom < 0:
-            self.zoom.reset()
-        elif hold:
-            self.zoom.reset()
-        else:
-            zoom = self.zoom.update(size, tolerance, quick, now, lag)
-        if hold != self.held:
-            if hold:
-                left, top, right, bottom = self.extent
-                log.info("zoom held: a zoom of %.2f would take the face box (left %.2f top %.2f right %.2f "
-                         "bottom %.2f) out of the picture, size error %.3f", min(math.exp(size), EDGE_AHEAD),
-                         left, top, right, bottom, size)
-            else:
-                log.info("zoom released: the face box fits a zoom again")
-        self.held = hold
+        wide, tall = max(self.aspect, 1.0), max(1.0 / self.aspect, 1.0)
+        view = View((x - 0.5) * wide, (eye_y - 0.5) * tall, (goal['x'] - 0.5) * wide, (goal['y'] - 0.5) * tall,
+                    size, self.scale, self.extent, (self.latency_ms or 0) / 1000)
+        if by_position:
+            return self.by_position.step(now, view, position, self.s)
+        return self.by_time.step(now, view, self.s)
 
-        drive = Drive()
-        if to is not None:
-            drive.to = to
-            drive.pan_speed = plan['pan'][1] if 'pan' in plan else 1
-            drive.tilt_speed = plan['tilt'][1] if 'tilt' in plan else 1
-        elif 'pan' in plan:
-            drive.pan, drive.pan_speed, drive.pan_for = plan['pan']
-        if to is None and 'tilt' in plan:
-            drive.tilt, drive.tilt_speed, drive.tilt_for = plan['tilt']
-        if zoom:
-            drive.zoom = 1 if size > 0 else -1
-            drive.zoom_speed = min(s.max_zoom, speed(size, s.max_zoom, ZOOM_FULL_SPEED_AT))
-        drive = Drive(drive.pan, drive.tilt, drive.zoom, drive.pan_speed, drive.tilt_speed, drive.zoom_speed,
-                      drive.pan_for, drive.tilt_for, drive.to, zoom_to)
-        if placing or plan or zoom or zoom_busy:
-            return drive, 'moving', None
-        waits = [w for w in (a.waiting(s.delay, now) for a in (self.place, self.zoom)) if w is not None]
-        if closed_loop and self.aim.since is not None:
-            waits.append(max(0.0, delay - (now - self.aim.since)))
-        if closed_loop and self.zoomer.since is not None:
-            waits.append(max(0.0, quick - (now - self.zoomer.since)))
-        if waits:
-            return drive, 'waiting', min(waits)
-        return drive, 'in_position', None
+    def going(self):
+        """{axis: direction} of what the camera is doing now."""
+        return {**self.by_position.going, **self.by_time.going}
 
     def view(self):
         """What the page draws: faces and the followed ones, in picture fractions."""
