@@ -467,8 +467,9 @@ class Studio:
     differ from the ones follow.py assumes, by the factor counts."""
 
     DELAY = 0.3
-    PAN_SPEED = 50.0      # counts per second at speed 1, as measured
-    ZOOM_SPEED = 200.0    # zoom counts per second and unit of speed
+    PAN_SPEED = 1.0       # how much faster it is than follow.py assumes
+    ZOOM_SPEED = 1.0
+    LENS_OFF = 0.0        # ln the lens is off by at the most between its ends
 
     def __init__(self, pan=0.0, tilt=0.0, height=0.02, zoom=9000.0, counts=1.0, shot='waist_shot', top=follow.ZOOM_MAX, **settings):
         self.face = [pan, tilt]
@@ -486,14 +487,23 @@ class Studio:
         self.state = None
 
     def side(self, zoom):
-        return follow.COUNTS_PER_SIDE * self.counts / math.exp(follow.ln_magnification(zoom))
+        return follow.COUNTS_PER_SIDE * self.counts / math.exp(self.ln(zoom))
+
+    def ln(self, zoom):
+        return follow.ln_magnification(zoom) + self.LENS_OFF * math.sin(math.pi * min(zoom / 0x4000, 1.0))
+
+    def rate(self, axis, fast):
+        """Counts per second at a speed."""
+        if axis == 'zoom':
+            return follow.ZOOM_RATE * max(1, fast - 1) * self.ZOOM_SPEED
+        return (follow.PAN_RATE + follow.PAN_RATE_STEP * fast) * self.PAN_SPEED
 
     def picture(self):
         """Middle, eye line and height of the face, in fractions of a 16:9 picture."""
         camera, (pan, tilt) = next((p for p in reversed(self.past) if p[0] <= self.now - self.DELAY), self.past[0])[1:]
         side = self.side(camera['zoom'])
         return (0.5 + (pan - camera['pan']) / side * 9 / 16, 0.5 - (tilt - camera['tilt']) / side,
-                self.height * math.exp(follow.ln_magnification(camera['zoom'])))
+                self.height * math.exp(self.ln(camera['zoom'])))
 
     def run(self, seconds, by_position=True, blink=None):
         end = self.now + seconds
@@ -516,12 +526,12 @@ class Studio:
     def _move(self, by_position):
         for axis in ('pan', 'tilt'):
             if by_position:
-                most = self.PAN_SPEED * self.speeds[axis] * 0.1
+                most = self.rate(axis, self.speeds[axis]) * 0.1
                 self.camera[axis] += max(-most, min(most, self.target[axis] - self.camera[axis]))
             else:
-                self.camera[axis] += self._nudged(axis) * self.PAN_SPEED
+                self.camera[axis] += self._nudged(axis)
         direction, fast = self.zooming
-        self.camera['zoom'] += (direction * fast * 0.1 if by_position else self._nudged('zoom')) * self.ZOOM_SPEED
+        self.camera['zoom'] += direction * self.rate('zoom', fast) * 0.1 if by_position else self._nudged('zoom')
         self.camera['zoom'] = max(0.0, min(float(self.top), self.camera['zoom']))
 
     def _take(self, drive, by_position):
@@ -538,9 +548,9 @@ class Studio:
             self.sent.append((self.now, drive))
 
     def _nudged(self, axis):
-        """Speed times seconds an axis ran in the last tenth of a second."""
+        """Counts an axis went in the last tenth of a second."""
         direction, fast, until = self.pulse.get(axis, (0, 0, 0.0))
-        return direction * fast * min(0.1, max(0.0, until - (self.now - 0.1)))
+        return direction * self.rate(axis, fast) * min(0.1, max(0.0, until - (self.now - 0.1)))
 
     def off(self):
         """How far the face is from its mark, in shorter sides, and its size error."""
@@ -556,13 +566,31 @@ class ByPosition(unittest.TestCase):
         self.assertLess(abs(size), tolerance)
         self.assertEqual(studio.state, 'in_position')
 
-    def test_one_move_of_all_three_frames_the_face(self):
-        # Zooming out never needs room, so a single command has to do.
-        for shot in ('waist_shot', 'knee_shot_left', 'medium_long_shot'):
-            studio = Studio(pan=60, tilt=-40, height=0.05, zoom=12000, shot=shot).run(20)
+    def test_one_move_frames_the_face_and_nothing_is_corrected_after_it(self):
+        # With a lens that is not quite the one assumed either: the target
+        # follows the picture while the camera still moves.
+        for pan, tilt, height, zoom in ((60, -40, 0.05, 9000), (0, 0, 0.03, 6000), (0, 0, 0.05, 1000)):
+            for lens_off in (-0.12, 0.0, 0.12):
+                studio = Studio(pan=pan, tilt=tilt, height=height, zoom=zoom)
+                studio.LENS_OFF, starts, still, paused = lens_off, 0, 10, 10
+                while studio.now < 120:
+                    before = dict(studio.camera)
+                    studio.run(0.1)
+                    still = still + 1 if studio.camera == before else 0
+                    starts += still == 0 and paused >= 5
+                    paused = still
+                with self.subTest(zoom=zoom, lens_off=lens_off):
+                    self.framed(studio)
+                    self.assertEqual(starts, 1)
+                    self.assertEqual(studio.lost, 0)
+
+    def test_a_zoom_in_from_the_side_is_one_move_of_pan_and_tilt(self):
+        # They go to where the face belongs at the end of the zoom, not at the
+        # end of what there is room for yet.
+        for pan in (600, -500):
+            studio = Studio(pan=pan, tilt=150, height=0.03, zoom=1500, max_pan=5, max_tilt=4).run(30)
             self.framed(studio)
-            self.assertEqual(len(studio.sent), 1, shot)
-            self.assertEqual(studio.lost, 0, shot)
+            self.assertEqual(len(studio.sent), 1, pan)
 
     def test_a_fast_tilt_does_not_take_the_face_out_of_the_picture_before_the_zoom_is_out(self):
         studio = Studio(pan=60, tilt=-40, height=0.05, zoom=12000, shot='medium_long_shot', max_pan=20, max_tilt=20)
@@ -637,9 +665,9 @@ class ByPosition(unittest.TestCase):
         self.framed(studio)
 
     def test_pan_and_zoom_end_at_about_the_same_time(self):
-        for pan, zoom_top, pan_top in ((60, 0, 20), (450, 7, 1)):
-            studio = Studio(pan=pan, height=0.05, zoom=9000, shot='knee_shot', max_zoom=zoom_top, max_pan=pan_top)
-            studio.ZOOM_SPEED = follow.ZOOM_RATE
+        # A slow zoom out with a short pan, a short zoom in with a slow pan.
+        for pan, height, zoom, zoom_top, pan_top in ((60, 0.05, 9000, 0, 20), (450, 0.08, 1000, 7, 1)):
+            studio = Studio(pan=pan, height=height, zoom=zoom, shot='knee_shot', max_zoom=zoom_top, max_pan=pan_top)
             ends = {}
             while studio.now < 160:
                 before = dict(studio.camera)
@@ -660,7 +688,7 @@ class ByPosition(unittest.TestCase):
     def test_the_zoom_never_runs_faster_than_allowed(self):
         for height in range(20, 120):
             studio = Studio(height=height / 1000, zoom=9000, max_zoom=1).run(1)
-            self.assertLessEqual(studio.tracker.by_position.zoom_speed, 2, height)
+            self.assertLessEqual(studio.tracker.by_position.speeds['zoom'], 2, height)
 
     def test_zoom_off_leaves_the_zoom_alone(self):
         studio = Studio(pan=200, height=0.02, zoom=5000, max_zoom=-1).run(20)
@@ -670,6 +698,7 @@ class ByPosition(unittest.TestCase):
 
     def test_a_camera_that_does_not_answer_for_a_moment_has_not_arrived(self):
         move = follow.ByPosition()
+        move.going = {'pan': 1}
         move.target, move.sent, move.start = {'pan': 700, 'tilt': 0, 'zoom': 0}, 0.0, {'pan': 0, 'tilt': 0, 'zoom': 0}
         for tenth in range(12):
             move.note(tenth / 10, {'pan': 15 * tenth, 'tilt': 0, 'zoom': 0, 'at': tenth / 10})
@@ -682,6 +711,37 @@ class ByPosition(unittest.TestCase):
         self.assertEqual(studio.tracker.going(), {'pan': 1, 'tilt': 1, 'zoom': 1})
         studio.run(40)
         self.assertEqual(studio.tracker.going(), {})
+
+    def test_a_shot_beyond_the_end_of_the_zoom_is_told(self):
+        wide = Studio(height=0.4, zoom=3000)
+        limits = set()
+        while wide.camera['zoom'] > 200:
+            limits.add(wide.run(0.1).tracker.by_position.limit)
+        self.assertEqual(limits, {0})     # not before the end is reached
+        self.assertEqual(wide.run(10).tracker.by_position.limit, -1)
+        self.assertEqual(wide.state, 'in_position')
+        wide.height = 0.25                # a step back, and the shot fits
+        self.assertEqual(wide.run(10).tracker.by_position.limit, 0)
+        wide.height = 0.4
+        self.assertEqual(wide.run(10).tracker.by_position.limit, -1)
+        self.assertEqual(wide.run(3, blink=lambda k: True).tracker.by_position.limit, 0)
+        self.assertEqual(Studio(height=0.4, zoom=0, max_zoom=-1).run(5).tracker.by_position.limit, 0)
+        self.assertEqual(Studio(height=0.0005, zoom=follow.ZOOM_MAX).run(5).tracker.by_position.limit, 1)
+
+    def test_a_pan_at_its_end_does_not_keep_the_zoom_from_beginning(self):
+        studio = Studio(pan=200, height=0.055, zoom=9000)
+        rate, studio.rate = studio.rate, lambda axis, fast: 0.0 if axis == 'pan' else rate(axis, fast)
+        studio.run(30)
+        self.assertLess(abs(studio.off()[1]), 0.06)
+        self.assertEqual(studio.tracker.by_position.top, follow.ZOOM_MAX)
+
+    def test_the_size_is_kept_while_the_camera_chases_a_walking_face(self):
+        studio = Studio(height=0.25 / math.exp(follow.ln_magnification(3000)), zoom=3000, max_pan=1).run(5)
+        studio.walk = (60.0, 0.0)
+        for _ in range(300):
+            studio.height *= 1.002
+            studio.run(0.1)
+        self.assertLess(abs(studio.off()[1]), 0.3)
 
     def test_nothing_moves_without_a_fresh_position(self):
         t = Tracker(Settings())
@@ -724,7 +784,7 @@ class ByTime(unittest.TestCase):
     def test_a_zoom_changes_how_far_a_nudge_is_taken_to_go(self):
         studio = Studio(pan=250, height=0.02, zoom=8000).run(60, False)
         # Zoomed in since: the measured rate is the one at the zoom as it is now.
-        now = studio.PAN_SPEED / studio.side(studio.camera['zoom'])
+        now = studio.rate('pan', 1) / studio.side(studio.camera['zoom'])
         rates = studio.tracker.by_time.rate
         self.assertAlmostEqual(rates['pan'] / now, 1.0, delta=0.35)
         before = dict(rates)

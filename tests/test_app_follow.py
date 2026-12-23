@@ -45,6 +45,7 @@ class FollowingTheCamera(unittest.TestCase):
         self.packets()  # the connect reset
 
     def tearDown(self):
+        self.f.enabled = self.f.stream_on = False    # its loop may still run
         if app.ptz.sock:
             app.ptz.sock.close()
         self.camera.close()
@@ -189,12 +190,28 @@ class FollowingTheCamera(unittest.TestCase):
         self.assertIn(bytes.fromhex('8101 0407 00 ff'), self.packets())
         self.assertIsNone(self.f.nudge)
 
+    def test_the_page_knows_before_following_that_the_camera_gives_no_position(self):
+        self.f.enabled = False
+        self.assertTrue(self.f.snapshot()['lacks_position'])
+        self.report(0.0)
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+        app.ptz.disconnect()
+        self.assertFalse(self.f.snapshot()['lacks_position'])
+
+    def test_the_page_is_told_when_the_camera_begins_to_report_its_position(self):
+        self.f.enabled = self.f.stream_on = False
+        self.assertEqual([self.f.news(), self.f.news()], [True, False])
+        self.report(0.0)
+        self.assertEqual([self.f.news(), self.f.news()], [True, False])
+        self.f.stream_on = True
+        self.assertTrue(self.f.news())
+
     def test_the_position_can_be_ignored_and_the_change_halts_the_camera(self):
         self.go(0.0, 0.5, 1.2)
         self.packets()
         self.f.settings.update({'use_position': False})
         self.go(2.0)
-        self.assertFalse(self.f.snapshot()['by_position'])
+        self.assertTrue(self.f.snapshot()['lacks_position'])
         self.assertIn(bytes.fromhex('8101 0601 0000 0303 ff'), self.packets())
         self.go(3.2)
         self.assertIn('pan', self.f.drive.nudge)
@@ -383,6 +400,7 @@ class Persistence(unittest.TestCase):
         os.environ.pop('FACE_EVENTS_URL', None)
         app.ptz = app.ViscaController()
         app.follower = app.Follower()
+        self.addCleanup(setattr, app.follower, 'enabled', False)    # its loop goes on
 
     def test_settings_survive_a_restart_but_following_does_not(self):
         sio = app.socketio.test_client(app.app)

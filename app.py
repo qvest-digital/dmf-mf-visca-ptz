@@ -663,6 +663,7 @@ class Follower:
         self.wait = None
         self.error = None
         self.drive = follow.Drive()
+        self.told = None           # what the page last heard of lacks_position
         self.by_position = None    # how the last tick drove the camera, None before the first
         self.nudge = None          # the nudge whose stop is pending
         self.zoom, self.zoom_at = None, 0.0   # what the zoom was last told by position, and when
@@ -795,6 +796,12 @@ class Follower:
         return self.settings.use_position and FEEDBACK and ptz.connection_type == 'sony_udp' \
             and None not in ptz.position.values()
 
+    def lacks_position(self):
+        """True when a camera is connected that can only be followed by time.
+        It is known before following starts, as the camera is asked for its
+        position from the moment it is connected."""
+        return ptz.connection_type is not None and not self.goes_by_position()
+
     def position(self):
         """The camera's position, counting up to the right and upwards."""
         pos = ptz.position
@@ -925,10 +932,16 @@ class Follower:
             try:
                 self.tick(time.monotonic())
                 count += 1
-                if count % 2 == 0 and (self.stream_on or self.enabled):
+                if count % 2 == 0 and self.news():
                     socketio.emit('follow_state', self.snapshot())
             except Exception as e:
                 print(f"follow loop: {e}")
+
+    def news(self):
+        """Whether the page has something new to show: always with a stream,
+        otherwise when a camera came, went or began to report its position."""
+        before, self.told = self.told, self.lacks_position()
+        return self.stream_on or self.enabled or self.told != before
 
     def snapshot(self):
         return {
@@ -937,9 +950,10 @@ class Follower:
             'modes': follow.MODES,
             'url': self.url, 'has_key': bool(self.key), 'locked': self.locked,
             'stream': {'on': self.stream_on, 'state': self.stream_state, 'detail': self.stream_detail},
-            'enabled': self.enabled, 'by_position': self.goes_by_position(),
+            'enabled': self.enabled, 'lacks_position': self.lacks_position(),
             'state': self.state, 'wait': self.wait, 'error': self.error,
             'drive': self.tracker.going() if self.enabled else {},
+            'zoom_limit': self.tracker.by_position.limit if self.enabled else 0,
             'view': self.tracker.view(),
             'position': {k: ptz.position[k] for k in ('pan', 'tilt', 'zoom')} if FEEDBACK and ptz.connection_type == 'sony_udp' else None,
         }
@@ -1110,6 +1124,7 @@ def api_follow_set():
     return jsonify(dict(follower.snapshot(), success=True))
 
 def send_page_state():
+    follower.ensure_loop()    # which tells the page when the camera begins to answer
     emit('saved_settings', saved_settings())
     emit('follow_state', follower.snapshot())
 

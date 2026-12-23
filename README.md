@@ -164,18 +164,21 @@ and Stop (or gamepad A) ends it.
 With `FACE_EVENTS_URL` set, the stream connects at startup. `FOLLOW_AUTO_START=true`
 also starts following then; it is off unless set.
 
-The page says which of two ways the camera is moved.
+The camera is moved in one of two ways. A line below the start button says so
+when a connected camera reports no position, before following starts too.
 
 **By position**, with a Sony camera over UDP that answers position inquiries
 (see the camera protocol notes below). The zoom position gives the
 magnification of the lens, and with it how many counts the picture spans, so
 one look at the picture gives the pan, tilt and zoom that put the face on its
-mark. All three start and end at about the same time. A zoom
-in goes only as far as the face box has room for, and the rest follows. While a
-long move runs it is aimed anew when the face has walked on. The lens is that
-of a Sony 30x camera (SRG-300H); one with another lens is better followed by
-time. A camera that stops answering is not moved, and the state reads
-"Camera position unknown".
+mark. All three end at about the same time. A zoom
+in goes only as far as the face box has room for, and the rest follows. The
+target follows the picture during the move, so a face that walks on or a lens
+that differs a little needs no correction afterwards. A shot the zoom is not
+wide or close enough for is marked with a red warning sign in the picture and
+named in the status line. The lens is that of a Sony 30x camera (SRG-300H);
+one with another lens is better followed by time. A camera that stops
+answering is not moved, and the state reads "Camera position unknown".
 
 **By time**, with any other camera. It is nudged: pan and tilt, or the zoom, run
 for a moment, stop, and the picture is judged a second later. How long a nudge

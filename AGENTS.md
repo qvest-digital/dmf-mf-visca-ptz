@@ -77,7 +77,13 @@ Decisions that look odd and are deliberate:
 - The speeds of a move are chosen for all three to end together, from `PAN_RATE`
   and `ZOOM_RATE`. Pan and tilt must not be there before a zoom out, as the place
   they go to is in the picture only after it; where their lowest speed is too
-  fast for that they start later (`_release`).
+  fast for that they start later (`_release`). A zoom in that takes less time
+  than they do starts later (`zoom_held`).
+- The target follows the picture during a move: the zoom's on every step, which
+  costs no command, that of pan and tilt once `REAIM` of the dead zone off. A
+  model error is gone by the end that way instead of being corrected after the
+  camera has stopped, which looks like a hiccup. A zoom under way never
+  turns around.
 - `ZOOM_MAX` is the end of digital zoom. A camera with that off ends sooner,
   which two zooms in a row that do not begin tell; one may be a lost packet.
 - By time, nothing waits for the picture to say stop: it shows a move and its
